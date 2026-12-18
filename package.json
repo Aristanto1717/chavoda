@@ -1,0 +1,39 @@
+{
+  "name": "pitalk",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "frontend:dev": "npm --prefix frontend run dev",
+    "frontend:build": "npm --prefix frontend run build",
+    "backend:dev": "npm --prefix backend run dev",
+    "backend:build": "npm --prefix backend run build",
+    "backend:start": "npm --prefix backend start",
+    "test:ledger": "vitest run tests/backend/ledger.test.ts",
+    "test:gift": "vitest run tests/backend/gift.test.ts",
+    "test:withdrawal": "vitest run tests/backend/withdrawal.test.ts",
+    "test:adapters": "vitest run tests/backend/adapters.test.ts",
+    "test:voice": "vitest run tests/backend/voice.test.ts",
+    "test:reward": "vitest run tests/backend/rewardRules.test.ts",
+    "test:leaderboard": "vitest run tests/backend/leaderboard.test.ts",
+    "test:hardening": "vitest run tests/backend/hardening.test.ts",
+    "test:qa": "vitest run tests/backend/qa.test.ts",
+    "backup:firestore": "node scripts/backup-firestore.mjs",
+    "test:livekit": "vitest run tests/backend/livekit.test.ts",
+    "test:pi": "vitest run tests/backend/pi.test.ts",
+    "test:chat": "vitest run tests/backend/chat.test.ts",
+    "test:events": "vitest run tests/backend/events.test.ts",
+    "seed:events": "node scripts/seed-events.mjs",
+    "install:all": "npm --prefix frontend install && npm --prefix backend install",
+    "build": "npm run backend:build && npm run frontend:build"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "firebase": "^13.5.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/supertest": "^7.2.1",
+    "supertest": "^7.3.2",
+    "vitest": "^3.2.4"
+  }
+}

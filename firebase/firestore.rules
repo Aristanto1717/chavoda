@@ -1,0 +1,90 @@
+rules_version = '2';
+
+// FINANCIAL BOUNDARY: frontend tidak boleh write users/wallets/rewards/ledger,
+// gift_transactions, withdrawal_requests, voice_rooms, match_queue, notifications,
+// atau audit_logs. Semua mutasi sensitif dilakukan oleh backend Firebase Admin SDK.
+// This boundary is intentionally read-only for every client write.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function owns(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    match /users/{uid} {
+      allow read: if owns(uid);
+      allow write: if false;
+    }
+
+    match /chat_threads/{threadId} {
+      allow read: if signedIn() && request.auth.uid in resource.data.participants;
+      allow write: if false;
+
+      match /messages/{messageId} {
+        allow read: if signedIn()
+                    && request.auth.uid in get(/databases/$(database)/documents/chat_threads/$(threadId)).data.participants;
+        allow write: if false;
+      }
+    }
+
+    match /events/{eventId} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    match /gift_transactions/{operationId} {
+      allow read: if signedIn()
+                  && (resource.data.senderId == request.auth.uid
+                      || resource.data.receiverId == request.auth.uid);
+      allow write: if false;
+    }
+
+    match /wallets/{uid} {
+      allow read: if owns(uid);
+      allow write: if false;
+    }
+
+    match /voice_rooms/{roomId} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    match /match_queue/{uid} {
+      allow read: if owns(uid);
+      allow write: if false;
+    }
+
+    match /rewards/{uid} {
+      allow read: if owns(uid);
+      allow write: if false;
+    }
+
+    match /notifications/{uid}/items/{notificationId} {
+      allow read: if owns(uid);
+      allow write: if false;
+    }
+
+    match /audit_logs/{auditId} {
+      allow read, write: if false;
+    }
+
+    match /ledger/{entryId} {
+      allow read: if signedIn()
+                  && resource.data.userId == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /withdrawal_requests/{requestId} {
+      allow read: if signedIn() && resource.data.userId == request.auth.uid;
+      allow write: if false;
+    }
+
+    // Default deny: only the collections above are explicitly accessible.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
