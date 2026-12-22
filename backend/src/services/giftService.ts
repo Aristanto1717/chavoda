@@ -67,6 +67,15 @@ export async function sendGift(input: SendGiftInput): Promise<SendGiftResult> {
     const previousOperation = await transaction.get(operationRef);
     if (previousOperation.exists) {
       const previousData = previousOperation.data() as FirebaseFirestore.DocumentData;
+      if (
+        previousData.senderId !== input.senderId
+        || previousData.receiverId !== input.receiverId
+        || previousData.giftId !== input.giftId
+        || previousData.quantity !== input.quantity
+        || previousData.total !== total
+      ) {
+        throw makeError(409, "Idempotency key is already used by a different gift request.");
+      }
       return { result: (previousData.response ?? previousData) as SendGiftResult, replayed: true };
     }
 
@@ -170,14 +179,14 @@ export async function sendGift(input: SendGiftInput): Promise<SendGiftResult> {
     return { result, replayed: false };
   });
 
-  if (!outcome.replayed) {
-    const creditLedgerId = `${operationId}:credit`;
-    try {
-      await awardGiftReceived({ receiverId: input.receiverId, giftLedgerId: creditLedgerId, giftAmount: total });
-    } catch {
-      console.warn("[reward] Gift reward award failed");
-    }
+  const creditLedgerId = `${operationId}:credit`;
+  try {
+    await awardGiftReceived({ receiverId: input.receiverId, giftLedgerId: creditLedgerId, giftAmount: total });
+  } catch {
+    console.warn("[reward] Gift reward award failed");
+  }
 
+  if (!outcome.replayed) {
     try {
       const senderSnapshot = await db.collection("users").doc(input.senderId).get();
       const senderName = typeof senderSnapshot.data()?.displayName === "string"

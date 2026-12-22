@@ -1,4 +1,5 @@
 import { db, FieldValue } from "../lib/firebaseAdmin.js";
+import { createHash } from "node:crypto";
 
 export type WithdrawalMethod = "pi_wallet" | "bank_transfer";
 export type WithdrawalStatus = "pending" | "approved" | "rejected";
@@ -34,11 +35,24 @@ export async function createWithdrawal(input: CreateWithdrawalInput) {
   }
 
   const requestRef = db.collection("withdrawal_requests").doc();
+  const normalizedAccountRef = input.accountRef.trim();
+  const accountRefHash = createHash("sha256").update(normalizedAccountRef).digest("hex");
   return db.runTransaction(async (transaction) => {
     const ledgerRef = db.collection("ledger").doc(input.idempotencyKey);
     const existingLedger = await transaction.get(ledgerRef);
     if (existingLedger.exists) {
       const ledger = existingLedger.data() as FirebaseFirestore.DocumentData;
+      const ledgerMetadata = ledger.metadata as FirebaseFirestore.DocumentData | undefined;
+      if (
+        ledger.userId !== input.userId
+        || ledger.amount !== input.amount
+        || ledger.type !== "reward"
+        || ledger.direction !== "debit"
+        || ledgerMetadata?.method !== input.method
+        || ledgerMetadata?.accountRefHash !== accountRefHash
+      ) {
+        throw makeError(409, "Idempotency key is already used by a different withdrawal request.");
+      }
       if (ledger.response && typeof ledger.response === "object") {
         return ledger.response as {
           ok: true;
@@ -79,7 +93,7 @@ export async function createWithdrawal(input: CreateWithdrawalInput) {
       userId: input.userId,
       amount: input.amount,
       method: input.method,
-      accountRef: input.accountRef.trim(),
+      accountRef: normalizedAccountRef,
       status: "pending",
       createdAt: now,
       updatedAt: now,
@@ -94,7 +108,12 @@ export async function createWithdrawal(input: CreateWithdrawalInput) {
       amount: input.amount,
       idempotencyKey: input.idempotencyKey,
       requestId: requestRef.id,
-      metadata: { withdrawalRequestId: requestRef.id, method: input.method, remainingReward },
+      metadata: {
+        withdrawalRequestId: requestRef.id,
+        method: input.method,
+        accountRefHash,
+        remainingReward
+      },
       response: result,
       createdAt: now
     });

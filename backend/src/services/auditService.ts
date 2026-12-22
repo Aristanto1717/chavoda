@@ -10,7 +10,8 @@ export type AuditAction =
   | "pi_payment_create"
   | "pi_payment_verify"
   | "pi_ledger_credit"
-  | "livekit_token_issue";
+  | "livekit_token_issue"
+  | "admin_role_change";
 
 export interface AuditInput {
   actorUid: string;

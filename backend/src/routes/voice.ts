@@ -23,6 +23,31 @@ function roomId(req: { params: Record<string, string | string[]> }, name = "id")
   return Array.isArray(value) ? value[0] : value;
 }
 
+function memberReference(id: string, uid: string) {
+  return db.collection("voice_rooms").doc(id).collection("members").doc(uid);
+}
+
+function timestampMilliseconds(value: unknown): number | null {
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === "number") return value;
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    return Number.isNaN(parsed) ? null : parsed;
+  }
+  if (typeof value === "object" && value !== null) {
+    if ("toMillis" in value && typeof value.toMillis === "function") return value.toMillis();
+    if ("toDate" in value && typeof value.toDate === "function") return value.toDate().getTime();
+    if ("_seconds" in value && typeof value._seconds === "number") return value._seconds * 1000;
+  }
+  return null;
+}
+
+function elapsedRoomMinutes(joinedAt: unknown): number {
+  const startedAt = timestampMilliseconds(joinedAt);
+  if (startedAt === null) return 0;
+  return Math.max(0, Math.min(240, Math.floor((Date.now() - startedAt) / 60_000)));
+}
+
 router.get("/categories", requireAuth, (_req, res: Response) => {
   res.json(ROOM_CATEGORIES);
 });
@@ -70,7 +95,11 @@ router.post("/rooms", requireAuth, async (req, res: Response) => {
       createdAt: now,
       updatedAt: now
     };
-    await reference.set(room);
+    const memberRef = memberReference(reference.id, authedReq.user.uid);
+    await db.runTransaction(async (transaction) => {
+      transaction.set(reference, room);
+      transaction.set(memberRef, { uid: authedReq.user.uid, joinedAt: now });
+    });
     res.status(200).json(room);
   } catch {
     res.status(500).json({ error: "Unable to create voice room." });
@@ -92,11 +121,19 @@ router.post("/rooms/:id/join", requireAuth, async (req, res: Response) => {
   try {
     const result = await db.runTransaction(async (transaction) => {
       const reference = db.collection("voice_rooms").doc(id);
-      const snapshot = await transaction.get(reference);
+      const membership = memberReference(id, (req as AuthedRequest).user.uid);
+      const [snapshot, memberSnapshot] = await Promise.all([
+        transaction.get(reference),
+        transaction.get(membership)
+      ]);
       if (!snapshot.exists) throw Object.assign(new Error("Voice room not found."), { status: 404 });
       const room = snapshot.data() as FirebaseFirestore.DocumentData;
-      const listenerCount = typeof room.listenerCount === "number" ? room.listenerCount + 1 : 1;
-      transaction.update(reference, { listenerCount, updatedAt: FieldValue.serverTimestamp() });
+      let listenerCount = typeof room.listenerCount === "number" ? room.listenerCount : 0;
+      if (!memberSnapshot.exists) {
+        listenerCount += 1;
+        transaction.set(membership, { uid: (req as AuthedRequest).user.uid, joinedAt: FieldValue.serverTimestamp() });
+        transaction.update(reference, { listenerCount, updatedAt: FieldValue.serverTimestamp() });
+      }
       return { id, ...room, listenerCount };
     });
     res.json(result);
@@ -108,25 +145,44 @@ router.post("/rooms/:id/join", requireAuth, async (req, res: Response) => {
 
 router.post("/rooms/:id/leave", requireAuth, async (req, res: Response) => {
   const id = roomId(req);
-  const parsed = z.object({ durationMinutes: z.number().int().min(0).max(240).optional() }).safeParse(req.body ?? {});
+  const parsed = z.object({}).strict().safeParse(req.body ?? {});
   if (!parsed.success) {
-    res.status(400).json({ error: "Invalid durationMinutes", details: parsed.error.flatten() });
+    res.status(400).json({ error: "Invalid room leave request", details: parsed.error.flatten() });
     return;
   }
   try {
+    const authedReq = req as AuthedRequest;
+    const reference = db.collection("voice_rooms").doc(id);
+    const membership = memberReference(id, authedReq.user.uid);
+    const [initialRoom, initialMember] = await Promise.all([reference.get(), membership.get()]);
+    if (!initialRoom.exists) {
+      res.status(404).json({ error: "Voice room not found." });
+      return;
+    }
+    if (!initialMember.exists) {
+      res.status(409).json({ error: "You are not a member of this room." });
+      return;
+    }
+    const durationMinutes = elapsedRoomMinutes(initialMember.data()?.joinedAt);
+    if (adapterStatus.livekit.enabled) {
+      await awardRoomActivity({ roomId: id, uid: authedReq.user.uid, durationMinutes });
+    }
+
     const result = await db.runTransaction(async (transaction) => {
-      const reference = db.collection("voice_rooms").doc(id);
-      const snapshot = await transaction.get(reference);
+      const [snapshot, memberSnapshot] = await Promise.all([
+        transaction.get(reference),
+        transaction.get(membership)
+      ]);
       if (!snapshot.exists) throw Object.assign(new Error("Voice room not found."), { status: 404 });
       const room = snapshot.data() as FirebaseFirestore.DocumentData;
-      const listenerCount = typeof room.listenerCount === "number" ? Math.max(0, room.listenerCount - 1) : 0;
+      if (!memberSnapshot.exists) {
+        throw Object.assign(new Error("You are not a member of this room."), { status: 409 });
+      }
+      const listenerCount = Math.max(0, (typeof room.listenerCount === "number" ? room.listenerCount : 0) - 1);
+      transaction.delete(membership);
       transaction.update(reference, { listenerCount, updatedAt: FieldValue.serverTimestamp() });
       return { id, ...room, listenerCount };
     });
-    const authedReq = req as AuthedRequest;
-    if (parsed.data.durationMinutes !== undefined) {
-      await awardRoomActivity({ roomId: id, uid: authedReq.user.uid, durationMinutes: parsed.data.durationMinutes });
-    }
     res.json(result);
   } catch (error) {
     const status = typeof error === "object" && error !== null && "status" in error ? Number((error as { status: number }).status) : 500;
@@ -136,17 +192,36 @@ router.post("/rooms/:id/leave", requireAuth, async (req, res: Response) => {
 
 router.post("/rooms/:id/heartbeat", requireAuth, async (req, res: Response) => {
   const id = roomId(req);
-  const schema = z.object({ durationMinutes: z.number().int().min(0).max(240) });
-  const parsed = schema.safeParse(req.body);
+  const parsed = z.object({}).strict().safeParse(req.body ?? {});
   if (!parsed.success) {
-    res.status(400).json({ error: "Invalid durationMinutes", details: parsed.error.flatten() });
+    res.status(400).json({ error: "Invalid room heartbeat", details: parsed.error.flatten() });
     return;
   }
 
   try {
     const authedReq = req as AuthedRequest;
-    const award = await awardRoomActivity({ roomId: id, uid: authedReq.user.uid, durationMinutes: parsed.data.durationMinutes });
-    res.json({ ok: true, awarded: award !== null, durationMinutes: parsed.data.durationMinutes });
+    const [roomSnapshot, memberSnapshot] = await Promise.all([
+      db.collection("voice_rooms").doc(id).get(),
+      memberReference(id, authedReq.user.uid).get()
+    ]);
+    if (!roomSnapshot.exists) {
+      res.status(404).json({ error: "Voice room not found." });
+      return;
+    }
+    if (!memberSnapshot.exists) {
+      res.status(403).json({ error: "Join the room before sending a heartbeat." });
+      return;
+    }
+    const durationMinutes = elapsedRoomMinutes(memberSnapshot.data()?.joinedAt);
+    const award = adapterStatus.livekit.enabled
+      ? await awardRoomActivity({ roomId: id, uid: authedReq.user.uid, durationMinutes })
+      : null;
+    res.json({
+      ok: true,
+      awarded: award !== null,
+      durationMinutes,
+      rewardEligible: adapterStatus.livekit.enabled
+    });
   } catch (error) {
     const status = typeof error === "object" && error !== null && "status" in error ? Number((error as { status: number }).status) : 500;
     res.status(status).json({ error: error instanceof Error ? error.message : "Unable to record room activity." });
@@ -155,13 +230,19 @@ router.post("/rooms/:id/heartbeat", requireAuth, async (req, res: Response) => {
 
 router.get("/rooms/:id/token", requireAuth, async (req, res: Response) => {
   const id = roomId(req);
-  const snapshot = await db.collection("voice_rooms").doc(id).get();
+  const authedReq = req as AuthedRequest;
+  const [snapshot, membership] = await Promise.all([
+    db.collection("voice_rooms").doc(id).get(),
+    memberReference(id, authedReq.user.uid).get()
+  ]);
   if (!snapshot.exists) {
     res.status(404).json({ error: "Voice room not found." });
     return;
   }
-
-  const authedReq = req as AuthedRequest;
+  if (!membership.exists) {
+    res.status(403).json({ error: "Join the room before requesting a voice token." });
+    return;
+  }
   try {
     const token = await adapters.livekit.createToken({
       roomName: typeof snapshot.data()?.name === "string" ? snapshot.data()?.name as string : id,

@@ -12,10 +12,10 @@ import { verifyAppCheck } from "../middleware/appCheck.js";
 const router = Router();
 
 const withdrawalSchema = z.object({
-  amount: z.number().int().positive(),
+  amount: z.number().int().positive().refine(Number.isSafeInteger),
   method: z.enum(["pi_wallet", "bank_transfer"]),
   accountRef: z.string().trim().min(1).max(120),
-  idempotencyKey: z.string().trim().min(8).max(128)
+  idempotencyKey: z.string().trim().min(8).max(128).regex(/^[A-Za-z0-9._:-]+$/)
 });
 
 function sendServiceError(error: unknown, res: Response, fallback: string) {

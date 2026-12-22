@@ -124,6 +124,24 @@ describe("reward withdrawal", () => {
     expect(state.wallets.get("user-1")?.withdrawableReward).toBe(70);
   });
 
+  it("rejects reusing an idempotency key for a different withdrawal payload", async () => {
+    const body = withdrawalRequest();
+    const first = await request(app).post("/api/reward/withdraw").set("Authorization", "Bearer user-token").send(body);
+    const collision = await request(app).post("/api/reward/withdraw").set("Authorization", "Bearer user-token").send(withdrawalRequest({ amount: 31 }));
+
+    expect(first.status).toBe(200);
+    expect(collision.status).toBe(409);
+    expect(state.wallets.get("user-1")?.withdrawableReward).toBe(70);
+  });
+
+  it("rejects reusing an idempotency key with a different account reference", async () => {
+    await request(app).post("/api/reward/withdraw").set("Authorization", "Bearer user-token").send(withdrawalRequest());
+    const collision = await request(app).post("/api/reward/withdraw").set("Authorization", "Bearer user-token").send(withdrawalRequest({ accountRef: "pi-account-2" }));
+
+    expect(collision.status).toBe(409);
+    expect(state.wallets.get("user-1")?.withdrawableReward).toBe(70);
+  });
+
   it("rejects approval by non-admin with 403", async () => {
     const response = await request(app).post("/api/reward/withdrawals/req-1/approve").set("Authorization", "Bearer user-token").send();
     expect(response.status).toBe(403);

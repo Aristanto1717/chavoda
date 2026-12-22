@@ -81,7 +81,15 @@ export interface RequestWithdrawalResponse {
 }
 
 export interface MyProfileResponse {
-  user: { uid?: string; role?: "user" | "admin"; displayName?: string };
+  user: {
+    uid?: string;
+    role?: "user" | "admin";
+    displayName?: string;
+    username?: string;
+    bio?: string;
+    country?: string;
+    language?: string;
+  };
   wallet: ApiWallet | null;
 }
 
@@ -124,6 +132,7 @@ export interface ChatThread {
   lastMessageAt?: unknown;
   createdAt?: unknown;
   otherUserName?: string;
+  otherUserPhotoURL?: string;
 }
 
 export interface ChatMessage {
@@ -131,6 +140,16 @@ export interface ChatMessage {
   senderId: string;
   text: string;
   createdAt?: unknown;
+}
+
+export interface ChatMessagesPage {
+  messages: ChatMessage[];
+  nextCursor: string | null;
+}
+
+export interface ChatThreadsPage {
+  threads: ChatThread[];
+  nextCursor: string | null;
 }
 
 export interface PiTalkEvent {
@@ -141,6 +160,7 @@ export interface PiTalkEvent {
   endAt: string | unknown;
   bannerEmoji: string;
   isActive: boolean;
+  capacity?: number | null;
   createdAt?: unknown;
 }
 
@@ -181,6 +201,139 @@ export interface LeaderboardEntry {
 export interface EnsureProfileResponse {
   created: boolean;
   uid: string;
+}
+
+export interface UserSearchResult {
+  uid: string;
+  displayName: string;
+  photoURL: string;
+}
+
+export type ProfileGender = "male" | "female" | "other";
+export type MatchGenderPreference = "male" | "female" | "any";
+
+export interface AgeRange {
+  min: number;
+  max: number;
+}
+
+export interface UserProfile {
+  uid: string;
+  displayName: string;
+  username: string;
+  photoURL: string;
+  bio: string;
+  gender: ProfileGender | null;
+  birthYear: number | null;
+  ageRangePreference: AgeRange | null;
+  genderPreference: MatchGenderPreference | null;
+  isDiscoverable: boolean;
+}
+
+export interface DiscoverFilters {
+  gender?: "male" | "female" | "any";
+  minAge?: number;
+  maxAge?: number;
+  limit?: number;
+  cursor?: string;
+  q?: string;
+}
+
+export interface DiscoverUser extends UserSearchResult {
+  gender: ProfileGender | null;
+  age: number | null;
+  bio: string;
+}
+
+export interface UpdateUserProfileInput {
+  displayName?: string;
+  username?: string;
+  country?: string;
+  language?: string;
+  gender?: ProfileGender | null;
+  birthYear?: number | null;
+  ageRangePreference?: AgeRange | null;
+  genderPreference?: MatchGenderPreference | null;
+  bio?: string;
+  isDiscoverable?: boolean;
+}
+
+export interface UpdateProfileInput {
+  displayName: string;
+  username: string;
+  bio?: string;
+  country?: string;
+  language?: string;
+}
+
+export interface CreateEventInput {
+  title: string;
+  description: string;
+  startAt: string;
+  endAt: string;
+  bannerEmoji: string;
+  isActive: boolean;
+  capacity?: number | null;
+}
+
+export interface EventParticipant {
+  uid: string;
+  displayName: string;
+  photoURL: string;
+}
+
+export interface EventParticipantsResponse {
+  count: number;
+  joined: boolean;
+  participants: EventParticipant[];
+}
+
+export interface GiftCatalogItem {
+  id: GiftId;
+  name: string;
+  priceCredit: number;
+}
+
+export interface FriendProfile {
+  uid: string;
+  displayName: string;
+  photoURL: string;
+  gender?: ProfileGender | null;
+  age?: number | null;
+  bio?: string;
+}
+
+export interface FriendRequest {
+  id: string;
+  fromUid: string;
+  toUid: string;
+  status: "pending" | "accepted" | "rejected";
+  createdAt?: unknown;
+  respondedAt?: unknown;
+}
+
+export interface FriendsResponse {
+  friends: FriendProfile[];
+  incoming: FriendRequest[];
+  outgoing: FriendRequest[];
+}
+
+export interface AdminUser {
+  uid: string;
+  displayName: string;
+  username: string;
+  role: "user" | "admin";
+  accountStatus: string;
+  createdAt?: unknown;
+}
+
+export interface AdminAuditLog {
+  id: string;
+  actorUid: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  createdAt?: unknown;
 }
 
 export async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -283,6 +436,11 @@ export async function getNotifications(): Promise<NotificationItem[]> {
   return Array.isArray(entries) ? entries : [];
 }
 
+export async function getUnreadNotificationCount(): Promise<number> {
+  const result = await apiFetch<{ count: number }>("/api/notifications/unread-count", { method: "GET" });
+  return Number.isSafeInteger(result.count) && result.count >= 0 ? result.count : 0;
+}
+
 export async function markNotificationRead(id: string): Promise<{ ok: true }> {
   return apiFetch<{ ok: true }>(`/api/notifications/${encodeURIComponent(id)}/read`, { method: "POST", body: "{}" });
 }
@@ -301,8 +459,26 @@ export async function getPiStatus(): Promise<{ enabled: boolean; stub: boolean }
   return status;
 }
 
-export async function createPiPayment(input: { amount: string; memo: string; idempotencyKey: string }): Promise<{ paymentId: string; status: string; stub: false }> {
-  return apiFetch<{ paymentId: string; status: string; stub: false }>("/api/pi/payment", { method: "POST", body: JSON.stringify(input) });
+export async function createPiPayment(input: { amount: string; memo: string; idempotencyKey: string }): Promise<{
+  paymentId: string;
+  status: string;
+  amount: string;
+  stub: false;
+  paymentUrl?: string;
+  qrCodeUrl?: string;
+  deepLink?: string;
+  instruction?: string;
+}> {
+  return apiFetch<{
+    paymentId: string;
+    status: string;
+    amount: string;
+    stub: false;
+    paymentUrl?: string;
+    qrCodeUrl?: string;
+    deepLink?: string;
+    instruction?: string;
+  }>("/api/pi/payment", { method: "POST", body: JSON.stringify(input) });
 }
 
 export async function verifyPiPayment(paymentId: string): Promise<{ status: string; amount: string; stub: false; ledgerCredited: boolean }> {
@@ -320,6 +496,29 @@ export async function getServicesStatus(): Promise<ServicesStatus> {
 
 export async function getMyProfile(): Promise<MyProfileResponse> {
   return apiFetch<MyProfileResponse>("/api/users/me", { method: "GET" });
+}
+
+export async function getMyUserProfile(): Promise<UserProfile> {
+  return apiFetch<UserProfile>("/api/user/me", { method: "GET" });
+}
+
+export async function updateMyUserProfile(input: UpdateUserProfileInput): Promise<UserProfile> {
+  return apiFetch<UserProfile>("/api/user/me", {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function updateMyProfile(input: UpdateProfileInput): Promise<{ ok: true }> {
+  return apiFetch<{ ok: true }>("/api/users/profile", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function searchUsers(query: string): Promise<UserSearchResult[]> {
+  const entries = await apiFetch<UserSearchResult[]>(`/api/users/search?q=${encodeURIComponent(query)}`, { method: "GET" });
+  return Array.isArray(entries) ? entries : [];
 }
 
 export async function requestWithdraw(input: RequestWithdrawalInput): Promise<RequestWithdrawalResponse> {
@@ -370,15 +569,28 @@ export async function joinRoom(id: string): Promise<VoiceRoom> {
 }
 
 export async function leaveRoom(id: string): Promise<VoiceRoom> {
-  return apiFetch<VoiceRoom>(`/api/voice/rooms/${encodeURIComponent(id)}/leave`, { method: "POST", body: "{}" });
+  return apiFetch<VoiceRoom>(`/api/voice/rooms/${encodeURIComponent(id)}/leave`, {
+    method: "POST",
+    body: "{}",
+  });
+}
+
+export async function heartbeatRoom(id: string): Promise<{ ok: true; awarded: boolean; durationMinutes: number }> {
+  return apiFetch(`/api/voice/rooms/${encodeURIComponent(id)}/heartbeat`, {
+    method: "POST",
+    body: "{}",
+  });
 }
 
 export async function getRoomToken(id: string): Promise<RoomTokenResponse> {
   return apiFetch<RoomTokenResponse>(`/api/voice/rooms/${encodeURIComponent(id)}/token`, { method: "GET" });
 }
 
-export async function joinMatch(): Promise<MatchStatus> {
-  return apiFetch<MatchStatus>("/api/match/join", { method: "POST", body: "{}" });
+export async function joinMatch(preferences?: {
+  genderPreference?: MatchGenderPreference;
+  ageRange?: AgeRange | null;
+}): Promise<MatchStatus> {
+  return apiFetch<MatchStatus>("/api/match/join", { method: "POST", body: JSON.stringify(preferences ?? {}) });
 }
 
 export async function getMatchStatus(): Promise<MatchStatus> {
@@ -389,18 +601,31 @@ export async function leaveMatch(): Promise<{ ok: true; status: "idle" }> {
   return apiFetch<{ ok: true; status: "idle" }>("/api/match/leave", { method: "POST", body: "{}" });
 }
 
-export async function getChatThreads(): Promise<ChatThread[]> {
-  const threads = await apiFetch<ChatThread[]>("/api/chat/threads", { method: "GET" });
-  return Array.isArray(threads) ? threads : [];
+export async function getChatThreads(cursor?: string, limit = 20): Promise<ChatThreadsPage> {
+  const query = new URLSearchParams({ limit: String(limit) });
+  if (cursor) query.set("cursor", cursor);
+  const result = await apiFetch<{ threads?: ChatThread[]; nextCursor?: string | null }>(`/api/chat/threads?${query}`, { method: "GET" });
+  return {
+    threads: Array.isArray(result.threads) ? result.threads : [],
+    nextCursor: typeof result.nextCursor === "string" ? result.nextCursor : null
+  };
 }
 
 export async function createChatThread(otherUserId: string): Promise<ChatThread> {
   return apiFetch<ChatThread>("/api/chat/threads", { method: "POST", body: JSON.stringify({ otherUserId }) });
 }
 
-export async function getThreadMessages(threadId: string): Promise<ChatMessage[]> {
-  const messages = await apiFetch<ChatMessage[]>(`/api/chat/threads/${encodeURIComponent(threadId)}/messages`, { method: "GET" });
-  return Array.isArray(messages) ? messages : [];
+export async function getThreadMessages(threadId: string, cursor?: string, limit = 50): Promise<ChatMessagesPage> {
+  const query = new URLSearchParams({ limit: String(limit) });
+  if (cursor) query.set("cursor", cursor);
+  const result = await apiFetch<{ messages?: ChatMessage[]; nextCursor?: string | null }>(
+    `/api/chat/threads/${encodeURIComponent(threadId)}/messages?${query}`,
+    { method: "GET" }
+  );
+  return {
+    messages: Array.isArray(result.messages) ? result.messages : [],
+    nextCursor: typeof result.nextCursor === "string" ? result.nextCursor : null
+  };
 }
 
 export async function sendChatMessage(threadId: string, text: string): Promise<ChatMessage> {
@@ -416,6 +641,32 @@ export async function getEvent(id: string): Promise<PiTalkEvent> {
   return apiFetch<PiTalkEvent>(`/api/events/${encodeURIComponent(id)}`, { method: "GET" });
 }
 
+export async function createEvent(input: CreateEventInput): Promise<PiTalkEvent> {
+  return apiFetch<PiTalkEvent>("/api/events", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function updateEvent(id: string, input: Partial<CreateEventInput>): Promise<{ ok: true; id: string }> {
+  return apiFetch<{ ok: true; id: string }>(`/api/events/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function joinEvent(id: string): Promise<{ ok: true; joined: true; eventId: string; uid: string }> {
+  return apiFetch(`/api/events/${encodeURIComponent(id)}/join`, { method: "POST", body: "{}" });
+}
+
+export async function leaveEvent(id: string): Promise<{ ok: true; joined: false; eventId: string; uid: string }> {
+  return apiFetch(`/api/events/${encodeURIComponent(id)}/leave`, { method: "POST", body: "{}" });
+}
+
+export async function getEventParticipants(id: string): Promise<EventParticipantsResponse> {
+  return apiFetch(`/api/events/${encodeURIComponent(id)}/participants`, { method: "GET" });
+}
+
 export async function getVoiceCategories(): Promise<VoiceCategory[]> {
   const categories = await apiFetch<VoiceCategory[]>("/api/voice/categories", { method: "GET" });
   return Array.isArray(categories) ? categories : [];
@@ -426,4 +677,64 @@ export async function sendGift(input: SendGiftInput): Promise<SendGiftResponse> 
     method: "POST",
     body: JSON.stringify(input),
   });
+}
+
+export async function getGiftCatalog(): Promise<GiftCatalogItem[]> {
+  const gifts = await apiFetch<GiftCatalogItem[]>("/api/gift/catalog", { method: "GET" });
+  return Array.isArray(gifts) ? gifts : [];
+}
+
+export async function getFriends(filters?: Pick<DiscoverFilters, "gender" | "minAge" | "maxAge">): Promise<FriendsResponse> {
+  const query = new URLSearchParams();
+  if (filters?.gender) query.set("gender", filters.gender);
+  if (filters?.minAge !== undefined) query.set("minAge", String(filters.minAge));
+  if (filters?.maxAge !== undefined) query.set("maxAge", String(filters.maxAge));
+  const suffix = query.size > 0 ? `?${query.toString()}` : "";
+  return apiFetch<FriendsResponse>(`/api/friends${suffix}`, { method: "GET" });
+}
+
+export async function discoverUsers(filters: DiscoverFilters = {}): Promise<{ users: DiscoverUser[]; nextCursor: string | null }> {
+  const query = new URLSearchParams();
+  if (filters.gender) query.set("gender", filters.gender);
+  if (filters.minAge !== undefined) query.set("minAge", String(filters.minAge));
+  if (filters.maxAge !== undefined) query.set("maxAge", String(filters.maxAge));
+  if (filters.limit !== undefined) query.set("limit", String(filters.limit));
+  if (filters.cursor) query.set("cursor", filters.cursor);
+  if (filters.q) query.set("q", filters.q);
+  return apiFetch(`/api/users/discover?${query.toString()}`, { method: "GET" });
+}
+
+export async function sendFriendRequest(friendUid: string): Promise<{ ok: true; status: "pending" | "friends"; requestId?: string; idempotent: boolean }> {
+  return apiFetch(`/api/friends/requests`, {
+    method: "POST",
+    body: JSON.stringify({ friendUid }),
+  });
+}
+
+export async function acceptFriendRequest(requestId: string): Promise<{ ok: true; status: "accepted"; requestId: string }> {
+  return apiFetch(`/api/friends/requests/${encodeURIComponent(requestId)}/accept`, { method: "POST", body: "{}" });
+}
+
+export async function rejectFriendRequest(requestId: string): Promise<{ ok: true; status: "rejected"; requestId: string }> {
+  return apiFetch(`/api/friends/requests/${encodeURIComponent(requestId)}/reject`, { method: "POST", body: "{}" });
+}
+
+export async function getAdminUsers(): Promise<AdminUser[]> {
+  return apiFetch<AdminUser[]>("/api/admin/users", { method: "GET" });
+}
+
+export async function changeAdminUserRole(uid: string, role: "user" | "admin"): Promise<{ ok: true; uid: string; role: "user" | "admin" }> {
+  return apiFetch(`/api/admin/users/${encodeURIComponent(uid)}/role`, {
+    method: "PATCH",
+    body: JSON.stringify({ role }),
+  });
+}
+
+export async function getAdminAuditLogs(action?: string): Promise<AdminAuditLog[]> {
+  const query = action ? `?action=${encodeURIComponent(action)}` : "";
+  return apiFetch<AdminAuditLog[]>(`/api/admin/audit-logs${query}`, { method: "GET" });
+}
+
+export async function getAdminMetrics(): Promise<Record<string, number | boolean>> {
+  return apiFetch<Record<string, number | boolean>>("/api/admin/metrics", { method: "GET" });
 }

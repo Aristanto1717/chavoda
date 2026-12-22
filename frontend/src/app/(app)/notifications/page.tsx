@@ -22,7 +22,7 @@ function relativeTime(value: unknown): string {
 }
 
 export default function NotificationsPage() {
-  const { notify } = useAppServices();
+  const { notify, refreshUnreadNotifications } = useAppServices();
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -42,15 +42,25 @@ export default function NotificationsPage() {
 
   async function readItem(item: NotificationItem) {
     if (!item.read) {
-      await markNotificationRead(item.id);
-      setItems((current) => current.map((entry) => entry.id === item.id ? { ...entry, read: true } : entry));
+      try {
+        await markNotificationRead(item.id);
+        setItems((current) => current.map((entry) => entry.id === item.id ? { ...entry, read: true } : entry));
+        await refreshUnreadNotifications();
+      } catch {
+        notify("Notifikasi belum dapat ditandai dibaca");
+      }
     }
   }
 
   async function readAll() {
-    await markAllNotificationsRead();
-    setItems((current) => current.map((item) => ({ ...item, read: true })));
-    notify("Semua notifikasi ditandai dibaca");
+    try {
+      await markAllNotificationsRead();
+      setItems((current) => current.map((item) => ({ ...item, read: true })));
+      await refreshUnreadNotifications();
+      notify("Semua notifikasi ditandai dibaca");
+    } catch {
+      notify("Notifikasi belum dapat ditandai dibaca");
+    }
   }
 
   return (

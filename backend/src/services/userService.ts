@@ -18,6 +18,7 @@ export async function ensureUserProfile(user: AuthUser): Promise<EnsureUserResul
   const now = FieldValue.serverTimestamp();
 
   if (snapshot.exists) {
+    const existing = snapshot.data() as FirebaseFirestore.DocumentData;
     const batch = db.batch();
     batch.set(
       userRef,
@@ -25,6 +26,12 @@ export async function ensureUserProfile(user: AuthUser): Promise<EnsureUserResul
         email: user.email ?? "",
         displayName: user.name ?? "",
         photoURL: user.picture ?? "",
+        gender: existing.gender ?? null,
+        birthYear: typeof existing.birthYear === "number" ? existing.birthYear : null,
+        ageRangePreference: existing.ageRangePreference ?? null,
+        genderPreference: existing.genderPreference ?? null,
+        bio: typeof existing.bio === "string" ? existing.bio : "",
+        isDiscoverable: existing.isDiscoverable !== false,
         updatedAt: now
       },
       { merge: true }
@@ -64,6 +71,12 @@ export async function ensureUserProfile(user: AuthUser): Promise<EnsureUserResul
     email: user.email ?? "",
     displayName: user.name ?? "",
     photoURL: user.picture ?? "",
+    gender: null,
+    birthYear: null,
+    ageRangePreference: null,
+    genderPreference: null,
+    bio: "",
+    isDiscoverable: true,
     role: "user",
     createdAt: now,
     updatedAt: now

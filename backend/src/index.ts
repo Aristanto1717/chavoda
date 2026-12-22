@@ -21,6 +21,10 @@ import { getMetricsSummary, metricsMiddleware } from "./services/metricsService.
 import { requireAdmin } from "./middleware/auth.js";
 import chatRoutes from "./routes/chat.js";
 import eventsRoutes from "./routes/events.js";
+import friendsRoutes from "./routes/friends.js";
+import adminRoutes from "./routes/admin.js";
+import userProfileRoutes from "./routes/userProfile.js";
+import userDiscoveryRoutes from "./routes/userDiscovery.js";
 
 const app = express();
 
@@ -147,6 +151,55 @@ app.post("/api/auth/google", requireAuth, async (req, res) => {
   res.status(200).json({ ok: true, uid });
 });
 
+app.get("/api/users/search", requireAuth, async (req, res) => {
+  const uid = res.locals.auth.uid as string;
+  const rawQuery = typeof req.query.q === "string" ? req.query.q.trim().toLowerCase() : "";
+  const minAge = typeof req.query.minAge === "string" ? Number(req.query.minAge) : undefined;
+  const maxAge = typeof req.query.maxAge === "string" ? Number(req.query.maxAge) : undefined;
+  const gender = typeof req.query.gender === "string" ? req.query.gender : "any";
+  if (!rawQuery) {
+    res.json([]);
+    return;
+  }
+
+  try {
+    const snapshot = await db.collection("users").where("isDiscoverable", "==", true).limit(250).get();
+    const currentYear = new Date().getFullYear();
+    const matches = snapshot.docs
+      .filter((document) => document.id !== uid)
+      .map((document): FirebaseFirestore.DocumentData & { uid: string } => ({
+        ...(document.data() as FirebaseFirestore.DocumentData),
+        uid: document.id
+      }))
+      .filter((profile) => {
+        if (profile.isDiscoverable !== true) return false;
+        const displayName = typeof profile.displayName === "string" ? profile.displayName.toLowerCase() : "";
+        const username = typeof profile.username === "string" ? profile.username.toLowerCase() : "";
+        const matchesQuery = displayName.includes(rawQuery) || username.includes(rawQuery) || profile.uid.toLowerCase().includes(rawQuery);
+        if (!matchesQuery) return false;
+        if (gender !== "any" && profile.gender !== gender) return false;
+        if (Number.isSafeInteger(minAge) || Number.isSafeInteger(maxAge)) {
+          if (typeof profile.birthYear !== "number") return false;
+          const age = currentYear - profile.birthYear;
+          if (Number.isSafeInteger(minAge) && age < (minAge as number)) return false;
+          if (Number.isSafeInteger(maxAge) && age > (maxAge as number)) return false;
+        }
+        return true;
+      })
+      .slice(0, 20)
+      .map((profile) => ({
+        uid: profile.uid,
+        displayName: typeof profile.displayName === "string" && profile.displayName.trim()
+          ? profile.displayName.trim()
+          : "PiTalk User",
+        photoURL: typeof profile.photoURL === "string" ? profile.photoURL : ""
+      }));
+    res.json(matches);
+  } catch {
+    res.status(500).json({ error: "Unable to search users", code: "USER_SEARCH_FAILED" });
+  }
+});
+
 app.get("/api/users/me", requireAuth, async (_req, res) => {
   const uid = res.locals.auth.uid as string;
   const [userSnap, walletSnap, rewardSnap] = await Promise.all([
@@ -196,6 +249,10 @@ app.use("/api/audit", auditRoutes);
 app.use("/api/pi", piRoutes);
 app.use("/api/chat", chatRoutes);
 app.use("/api/events", eventsRoutes);
+app.use("/api/friends", friendsRoutes);
+app.use("/api/admin", adminRoutes);
+app.use("/api/user", userProfileRoutes);
+app.use("/api/users", userDiscoveryRoutes);
 
 app.use((_req, res: Response) => res.status(404).json({ error: "Not found", code: "NOT_FOUND" }));
 

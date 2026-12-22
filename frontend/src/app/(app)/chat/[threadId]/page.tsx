@@ -8,6 +8,8 @@ import { getThreadMessages, sendChatMessage, type ChatMessage } from "@/lib/api"
 import LoadingSkeleton from "@/components/ui/LoadingSkeleton";
 import EmptyState from "@/components/ui/EmptyState";
 import ErrorState from "@/components/ui/ErrorState";
+import { db } from "@/lib/firebase";
+import { collection, limit, onSnapshot, orderBy, query } from "firebase/firestore";
 
 export default function ChatThreadPage() {
   const params = useParams<{ threadId: string }>();
@@ -18,16 +20,38 @@ export default function ChatThreadPage() {
   const [sending, setSending] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
 
   const refreshMessages = useCallback(async () => {
     try {
-      setMessages(await getThreadMessages(params.threadId));
+      const page = await getThreadMessages(params.threadId);
+      setMessages(page.messages);
+      setNextCursor(page.nextCursor);
       setError(null);
     } catch {
       setError("Pesan belum dapat dimuat.");
     } finally {
       setLoading(false);
     }
+  }, [params.threadId]);
+
+  useEffect(() => {
+    if (!db) return;
+    const messagesQuery = query(
+      collection(db, "chat_threads", params.threadId, "messages"),
+      orderBy("createdAt", "desc"),
+      limit(50)
+    );
+    const unsubscribe = onSnapshot(messagesQuery, (snapshot) => {
+      const liveMessages = snapshot.docs
+        .map((document) => ({ id: document.id, ...(document.data() as Omit<ChatMessage, "id">) }))
+        .reverse();
+      setMessages(liveMessages);
+      setLoading(false);
+      setError(null);
+    }, () => setError("Pesan belum dapat dimuat."));
+    return () => unsubscribe();
   }, [params.threadId]);
 
   useEffect(() => {
@@ -63,9 +87,26 @@ export default function ChatThreadPage() {
     try {
       await sendChatMessage(params.threadId, text.trim());
       setText("");
+      setError(null);
       await refreshMessages();
+    } catch (sendError) {
+      setError(sendError instanceof Error ? sendError.message : "Pesan belum dapat dikirim.");
     } finally {
       setSending(false);
+    }
+  }
+
+  async function loadOlderMessages() {
+    if (!nextCursor || loadingOlder) return;
+    setLoadingOlder(true);
+    try {
+      const page = await getThreadMessages(params.threadId, nextCursor);
+      setMessages((current) => [...page.messages, ...current]);
+      setNextCursor(page.nextCursor);
+    } catch {
+      setError("Pesan lama belum dapat dimuat.");
+    } finally {
+      setLoadingOlder(false);
     }
   }
 
@@ -74,6 +115,11 @@ export default function ChatThreadPage() {
       <button className="back-link" type="button" aria-label="Kembali ke daftar chat" onClick={() => router.push("/chat")}><ArrowLeft size={17} /> Kembali</button>
       <h1>Percakapan</h1>
       <div className="chat-message-list" aria-live="polite">
+        {nextCursor && (
+          <button type="button" className="room-leave-button" disabled={loadingOlder} onClick={() => void loadOlderMessages()}>
+            {loadingOlder ? "Memuat..." : "Muat pesan lama"}
+          </button>
+        )}
         {loading ? <LoadingSkeleton variant="list" count={4} /> : error ? <ErrorState message={error} onRetry={() => void refreshMessages()} /> : messages.length === 0 ? <EmptyState title="Mulai percakapan" description="Kirim pesan pertama di percakapan ini." /> : messages.map((message) => (
           <div key={message.id} className={`chat-message ${message.senderId === user?.uid ? "chat-message-own" : ""}`}><span>{message.text}</span></div>
         ))}

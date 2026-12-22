@@ -5,7 +5,7 @@ import { Plus, Search, Users } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useAppServices } from "@/components/layout/AppShell";
 import { PageTitle } from "@/components/ui/PiTalkUI";
-import { createRoom, getVoiceCategories, joinRoom, listRooms, type VoiceCategory, type VoiceRoom } from "@/lib/api";
+import { createChatThread, createRoom, discoverUsers, getVoiceCategories, joinRoom, listRooms, sendFriendRequest, type DiscoverUser, type VoiceCategory, type VoiceRoom } from "@/lib/api";
 
 
 export default function ExplorePage() {
@@ -20,6 +20,13 @@ export default function ExplorePage() {
 	const [topic, setTopic] = useState("");
 	const [roomCategory, setRoomCategory] = useState<VoiceCategory>("ngobrol");
 	const [categories, setCategories] = useState<VoiceCategory[]>([]);
+	const [discoverGender, setDiscoverGender] = useState<"male" | "female" | "any">("any");
+	const [discoverMinAge, setDiscoverMinAge] = useState("");
+	const [discoverMaxAge, setDiscoverMaxAge] = useState("");
+	const [discoveredUsers, setDiscoveredUsers] = useState<DiscoverUser[]>([]);
+	const [discoverCursor, setDiscoverCursor] = useState<string | null>(null);
+	const [discoverLoading, setDiscoverLoading] = useState(false);
+	const [discoverError, setDiscoverError] = useState<string | null>(null);
 	const modalNameRef = useRef<HTMLInputElement>(null);
 	const modalRef = useRef<HTMLFormElement>(null);
 
@@ -51,7 +58,7 @@ export default function ExplorePage() {
 			.then(setRooms)
 			.catch(() => setRooms([]))
 			.finally(() => setLoading(false));
-		void getVoiceCategories().then(setCategories).catch(() => setCategories(["musik", "game", "ngobrol", "edukasi", "lainnya"]));
+		void getVoiceCategories().then(setCategories).catch(() => setCategories([]));
 	}, []);
 
 	async function submitRoom(event: FormEvent<HTMLFormElement>) {
@@ -67,6 +74,48 @@ export default function ExplorePage() {
 	async function handleJoin(room: VoiceRoom) {
 		try { await joinRoom(room.id); notify("Masuk room (voice belum aktif)"); router.push(`/rooms/${room.id}`); }
 		catch (error) { notify(error instanceof Error ? error.message : "Gagal masuk room"); }
+	}
+
+	async function applyDiscovery(cursor?: string) {
+		const minAge = discoverMinAge ? Number(discoverMinAge) : undefined;
+		const maxAge = discoverMaxAge ? Number(discoverMaxAge) : undefined;
+		if ((minAge !== undefined && !Number.isInteger(minAge)) || (maxAge !== undefined && !Number.isInteger(maxAge))) {
+			notify("Umur harus berupa bilangan bulat");
+			return;
+		}
+		if (minAge !== undefined && maxAge !== undefined && minAge > maxAge) {
+			notify("Umur minimum tidak boleh melebihi umur maksimum");
+			return;
+		}
+		setDiscoverLoading(true);
+		setDiscoverError(null);
+		try {
+			const result = await discoverUsers({ gender: discoverGender, minAge, maxAge, limit: 20, cursor });
+			setDiscoveredUsers((current) => cursor ? [...current, ...result.users] : result.users);
+			setDiscoverCursor(result.nextCursor);
+		} catch (error) {
+			setDiscoverError(error instanceof Error ? error.message : "Pengguna belum dapat dimuat");
+		} finally {
+			setDiscoverLoading(false);
+		}
+	}
+
+	async function handleStartChat(profile: DiscoverUser) {
+		try {
+			const thread = await createChatThread(profile.uid);
+			router.push(`/chat/${thread.id}`);
+		} catch (error) {
+			notify(error instanceof Error ? error.message : "Chat belum dapat dibuat");
+		}
+	}
+
+	async function handleAddFriend(profile: DiscoverUser) {
+		try {
+			await sendFriendRequest(profile.uid);
+			notify("Permintaan teman diproses");
+		} catch (error) {
+			notify(error instanceof Error ? error.message : "Permintaan teman gagal");
+		}
 	}
 
 	const visibleRooms = rooms.filter((room) => {
@@ -99,6 +148,27 @@ export default function ExplorePage() {
 			<div className="room-list room-list-large">
 				{loading ? <div className="transaction-state">Memuat room...</div> : visibleRooms.length === 0 ? <div className="empty-state"><strong>Belum ada room</strong><small>Buat room pertama untuk mulai ngobrol.</small></div> : visibleRooms.map((room) => <article className="voice-room-card" key={room.id}><div><strong>{room.name}</strong><small>{room.topic}</small><em className="room-category-tag">{room.category}</em></div><span><Users size={13} /> {room.listenerCount}</span><button type="button" onClick={() => void handleJoin(room)}>Masuk</button></article>)}
 			</div>
+			<section className="profile-friends discover-section">
+				<div className="section-row"><h2>Temukan teman</h2></div>
+				<div className="filter-row">
+					<label><span className="sr-only">Gender pengguna</span><select value={discoverGender} onChange={(event) => setDiscoverGender(event.target.value as typeof discoverGender)}><option value="any">Semua gender</option><option value="male">Pria</option><option value="female">Wanita</option></select></label>
+					<label><span className="sr-only">Umur minimum</span><input type="number" min="13" max="100" placeholder="Umur min" value={discoverMinAge} onChange={(event) => setDiscoverMinAge(event.target.value)} /></label>
+					<label><span className="sr-only">Umur maksimum</span><input type="number" min="13" max="100" placeholder="Umur maks" value={discoverMaxAge} onChange={(event) => setDiscoverMaxAge(event.target.value)} /></label>
+					<button type="button" onClick={() => void applyDiscovery()}>Terapkan</button>
+				</div>
+				{discoveredUsers.length === 0 && !discoverLoading && !discoverError && <div className="empty-state"><strong>Belum ada hasil</strong><small>Terapkan filter untuk mencari pengguna yang dapat ditemukan.</small></div>}
+				{discoverError && <p className="gift-form-error" role="alert">{discoverError}</p>}
+				{discoverLoading && <div className="transaction-state">Mencari pengguna...</div>}
+				{discoveredUsers.length > 0 && <div className="leader-list">
+					{discoveredUsers.map((profile) => <article className="leader-row discover-user-row" key={profile.uid}>
+						<span className="profile-avatar avatar-sm avatar-fallback">{profile.displayName.charAt(0).toUpperCase()}</span>
+						<span><strong>{profile.displayName}{profile.age === null ? "" : ` · ${profile.age}`}</strong><small>{profile.gender ?? "Gender belum diisi"}{profile.bio ? ` · ${profile.bio}` : ""}</small></span>
+						<button type="button" onClick={() => void handleStartChat(profile)}>Chat</button>
+						<button type="button" onClick={() => void handleAddFriend(profile)}>Tambah</button>
+					</article>)}
+				</div>}
+				{discoverCursor && <button className="room-leave-button" type="button" disabled={discoverLoading} onClick={() => void applyDiscovery(discoverCursor)}>Muat lainnya</button>}
+			</section>
 			{modalOpen && <div className="room-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setModalOpen(false); }}><form ref={modalRef} role="dialog" aria-modal="true" aria-labelledby="create-room-title" className="room-modal" onSubmit={submitRoom}><strong id="create-room-title">Buat Voice Room</strong><label><span>Nama room</span><input ref={modalNameRef} required maxLength={60} value={name} onChange={(event) => setName(event.target.value)} /></label><label><span>Topik</span><input required maxLength={120} value={topic} onChange={(event) => setTopic(event.target.value)} /></label><label><span>Kategori</span><select value={roomCategory} onChange={(event) => setRoomCategory(event.target.value as VoiceCategory)}><option value="musik">Musik</option><option value="game">Game</option><option value="ngobrol">Ngobrol</option><option value="edukasi">Edukasi</option><option value="lainnya">Lainnya</option></select></label><button type="submit" className="primary-button">Buat Room</button><button type="button" className="room-modal-close" onClick={() => setModalOpen(false)} aria-label="Tutup formulir buat room">×</button></form></div>}
 		</>
 	);

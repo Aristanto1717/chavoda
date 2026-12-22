@@ -21,13 +21,43 @@ function isParticipant(thread: FirebaseFirestore.DocumentData, uid: string): boo
 
 router.get("/threads", requireAuth, async (req, res: Response) => {
   const authedReq = req as AuthedRequest;
+  const cursorId = typeof req.query.cursor === "string" ? req.query.cursor.trim() : "";
+  const limit = typeof req.query.limit === "string" ? Number(req.query.limit) : 20;
+  const safeLimit = Number.isInteger(limit) ? Math.min(Math.max(limit, 1), 50) : 20;
   try {
-    const snapshot = await db.collection("chat_threads")
+    let query = db.collection("chat_threads")
       .where("participants", "array-contains", authedReq.user.uid)
-      .orderBy("lastMessageAt", "desc")
-      .limit(20)
-      .get();
-    res.json(snapshot.docs.map((document) => ({ id: document.id, ...document.data() })));
+      .orderBy("lastMessageAt", "desc");
+    if (cursorId) {
+      const cursor = await db.collection("chat_threads").doc(cursorId).get();
+      if (!cursor.exists) {
+        res.status(400).json({ error: "Invalid chat cursor", code: "INVALID_CURSOR" });
+        return;
+      }
+      query = query.startAfter(cursor);
+    }
+    const snapshot = await query.limit(safeLimit + 1).get();
+    const hasMore = snapshot.docs.length > safeLimit;
+    const pageDocs = hasMore ? snapshot.docs.slice(0, safeLimit) : snapshot.docs;
+    const threads = pageDocs.map((document) => ({
+      id: document.id,
+      ...(document.data() as FirebaseFirestore.DocumentData)
+    })) as Array<FirebaseFirestore.DocumentData & { id: string }>;
+    const enriched = await Promise.all(threads.map(async (thread) => {
+      const participants = Array.isArray(thread.participants) ? thread.participants as string[] : [];
+      const otherUserId = participants.find((uid) => uid !== authedReq.user.uid);
+      if (!otherUserId) return thread;
+      const profile = await db.collection("users").doc(otherUserId).get();
+      const profileData = profile.exists ? profile.data() as FirebaseFirestore.DocumentData : null;
+      return {
+        ...thread,
+        otherUserName: typeof profileData?.displayName === "string" && profileData.displayName.trim()
+          ? profileData.displayName.trim()
+          : "PiTalk User",
+        otherUserPhotoURL: typeof profileData?.photoURL === "string" ? profileData.photoURL : ""
+      };
+    }));
+    res.json({ threads: enriched, nextCursor: hasMore ? pageDocs[pageDocs.length - 1]?.id ?? null : null });
   } catch {
     res.status(500).json({ error: "Unable to retrieve chat threads", code: "CHAT_THREADS_READ_FAILED" });
   }
@@ -80,6 +110,9 @@ router.post("/threads", requireAuth, async (req, res: Response) => {
 router.get("/threads/:id/messages", requireAuth, async (req, res: Response) => {
   const authedReq = req as AuthedRequest;
   const threadId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const cursorId = typeof req.query.cursor === "string" ? req.query.cursor.trim() : "";
+  const limit = typeof req.query.limit === "string" ? Number(req.query.limit) : 50;
+  const safeLimit = Number.isInteger(limit) ? Math.min(Math.max(limit, 1), 100) : 50;
   try {
     const threadSnapshot = await db.collection("chat_threads").doc(threadId).get();
     if (!threadSnapshot.exists) {
@@ -91,11 +124,23 @@ router.get("/threads/:id/messages", requireAuth, async (req, res: Response) => {
       return;
     }
 
-    const snapshot = await db.collection("chat_threads").doc(threadId).collection("messages")
-      .orderBy("createdAt", "asc")
-      .limit(50)
-      .get();
-    res.json(snapshot.docs.map((document) => ({ id: document.id, ...document.data() })));
+    let query = db.collection("chat_threads").doc(threadId).collection("messages")
+      .orderBy("createdAt", "desc");
+    if (cursorId) {
+      const cursor = await db.collection("chat_threads").doc(threadId).collection("messages").doc(cursorId).get();
+      if (!cursor.exists) {
+        res.status(400).json({ error: "Invalid chat message cursor", code: "INVALID_CURSOR" });
+        return;
+      }
+      query = query.startAfter(cursor);
+    }
+    const snapshot = await query.limit(safeLimit + 1).get();
+    const hasMore = snapshot.docs.length > safeLimit;
+    const pageDocs = hasMore ? snapshot.docs.slice(0, safeLimit) : snapshot.docs;
+    const messages = pageDocs
+      .map((document) => ({ id: document.id, ...document.data() }))
+      .reverse();
+    res.json({ messages, nextCursor: hasMore ? pageDocs[pageDocs.length - 1]?.id ?? null : null });
   } catch {
     res.status(500).json({ error: "Unable to retrieve messages", code: "CHAT_MESSAGES_READ_FAILED" });
   }

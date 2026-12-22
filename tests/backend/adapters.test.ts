@@ -105,7 +105,7 @@ describe("adapter layer", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ paymentId: "pi-pay-1", status: "pending", amount: "1.000000" }), { status: 200, headers: { "Content-Type": "application/json" } })));
     const pi = createPiAdapter(true);
     const result = await pi.createPayment({ uid: "user-1", amount: "1.000000", memo: "Test", idempotencyKey: "pi-test-001" });
-    expect(result).toEqual({ paymentId: "pi-pay-1", status: "pending", stub: false });
+    expect(result).toEqual({ paymentId: "pi-pay-1", status: "pending", amount: "1.000000", stub: false });
     vi.unstubAllGlobals();
   });
 

@@ -1,33 +1,48 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { useAppServices } from "@/components/layout/AppShell";
-import { QuickAction, RoomCard, SectionHeading, type RoomInfo } from "@/components/ui/PiTalkUI";
+import { QuickAction, SectionHeading } from "@/components/ui/PiTalkUI";
 import { formatNumber, formatPi } from "@/components/ui/format";
 import { CalendarDays, Gift, Headphones, Mic2, Trophy, Wallet } from "lucide-react";
 import Link from "next/link";
-import { getMyLeaderboardRank, type LeaderboardEntry } from "@/lib/api";
-
-const popularRooms: RoomInfo[] = [
-  { title: "Musik Santai", subtitle: "2.5k pendengar", emoji: "🎧", tone: "room-lilac", people: "12 orang" },
-  { title: "Game Zone", subtitle: "1.8k pendengar", emoji: "🎮", tone: "room-peach", people: "8 orang" },
-];
-
-const onlineFriends = ["Nadia", "Raka", "Dewi", "Bima", "Ayu"];
+import { getChatThreads, getMyLeaderboardRank, joinRoom, listRooms, type ChatThread, type LeaderboardEntry, type VoiceRoom } from "@/lib/api";
 
 export default function DashboardPage() {
   const { user } = useAuth();
+  const router = useRouter();
   const { notify, wallet, walletLoading } = useAppServices();
   const displayName = user?.displayName?.trim() || "Teman";
   const initial = displayName.charAt(0).toUpperCase() || "T";
   const [weeklyRank, setWeeklyRank] = useState<LeaderboardEntry | null>(null);
+  const [popularRooms, setPopularRooms] = useState<VoiceRoom[]>([]);
+  const [chatThreads, setChatThreads] = useState<ChatThread[]>([]);
 
   useEffect(() => {
     void getMyLeaderboardRank("weekly")
       .then(setWeeklyRank)
       .catch(() => setWeeklyRank(null));
   }, [user?.uid]);
+
+  useEffect(() => {
+    void listRooms()
+      .then((rooms) => setPopularRooms(rooms.slice(0, 4)))
+      .catch(() => setPopularRooms([]));
+    void getChatThreads()
+      .then((page) => setChatThreads(page.threads.slice(0, 5)))
+      .catch(() => setChatThreads([]));
+  }, []);
+
+  async function joinPopularRoom(room: VoiceRoom) {
+    try {
+      await joinRoom(room.id);
+      router.push(`/rooms/${room.id}`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Gagal masuk room");
+    }
+  }
 
   return (
     <>
@@ -65,7 +80,15 @@ export default function DashboardPage() {
 
       <SectionHeading title="Room populer" href="/explore" />
       <div className="room-list">
-        {popularRooms.map((room) => <RoomCard key={room.title} room={room} onJoin={() => notify("Segera hadir")} />)}
+        {popularRooms.length === 0 ? (
+          <div className="empty-state"><strong>Belum ada room</strong><small>Room aktif akan muncul di sini.</small></div>
+        ) : popularRooms.map((room) => (
+          <article className="room-card" key={room.id}>
+            <div className="room-art room-lilac"><span>{room.category === "musik" ? "🎧" : room.category === "game" ? "🎮" : "💬"}</span><i className="room-live"><span /> LIVE</i></div>
+            <div className="room-info"><div><strong>{room.name}</strong><small>{room.topic}</small></div><button onClick={() => void joinPopularRoom(room)}>Masuk</button></div>
+            <div className="room-foot"><span>{room.listenerCount} pendengar</span><span>🇮🇩 Indonesia</span></div>
+          </article>
+        ))}
       </div>
 
       <SectionHeading title="Poin & wallet kamu" href="/wallet" action="Detail" />
@@ -84,13 +107,18 @@ export default function DashboardPage() {
 
       {weeklyRank && <Link href="/leaderboard" className="wallet-detail-card"><span className="wallet-mini-icon reward-mini"><Trophy size={17} /></span><span><small>Peringkat mingguan kamu</small><strong>#{weeklyRank.rank} · {formatNumber(weeklyRank.score)} reward</strong></span><span className="record-tag">Rank</span></Link>}
 
-      <SectionHeading title="Teman sedang online" href="/chat" action="Jelajahi" />
+      <SectionHeading title="Percakapan terbaru" href="/chat" action="Jelajahi" />
       <div className="online-strip">
-        {onlineFriends.map((name, index) => (
-          <button key={name} className="online-person" onClick={() => notify("Segera hadir")}>
-            <span className={`online-avatar online-tone-${index}`}>{name.charAt(0)}<i /></span><small>{name}</small>
-          </button>
-        ))}
+        {chatThreads.length === 0 ? (
+          <Link href="/chat" className="online-person"><span className="online-avatar online-tone-0">PT</span><small>Mulai chat</small></Link>
+        ) : chatThreads.map((thread, index) => {
+          const name = thread.otherUserName ?? "Percakapan PiTalk";
+          return (
+            <Link key={thread.id} href={`/chat/${thread.id}`} className="online-person">
+              <span className={`online-avatar online-tone-${index % 5}`}>{name.charAt(0).toUpperCase()}<i /></span><small>{name}</small>
+            </Link>
+          );
+        })}
       </div>
     </>
   );

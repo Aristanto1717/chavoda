@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Mic2, Users } from "lucide-react";
-import { getRoom, getRoomToken, leaveRoom, type VoiceRoom } from "@/lib/api";
+import { getRoom, getRoomToken, heartbeatRoom, joinRoom, leaveRoom, type VoiceRoom } from "@/lib/api";
 import { useAppServices } from "@/components/layout/AppShell";
+import VoiceRoomClient from "@/components/voice/VoiceRoomClient";
 
 export default function RoomPage() {
   const params = useParams<{ roomId: string }>();
@@ -13,12 +14,42 @@ export default function RoomPage() {
   const [room, setRoom] = useState<VoiceRoom | null>(null);
   const [loading, setLoading] = useState(true);
   const [tokenAvailable, setTokenAvailable] = useState(false);
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  const [voiceToken, setVoiceToken] = useState("");
+  const [voiceUrl, setVoiceUrl] = useState("");
+  const membershipRef = useRef(false);
 
   useEffect(() => {
-    void getRoom(params.roomId)
-      .then(setRoom)
-      .catch(() => notify("Room tidak ditemukan"))
-      .finally(() => setLoading(false));
+    let active = true;
+    let heartbeatTimer: number | undefined;
+    void (async () => {
+      try {
+        await getRoom(params.roomId);
+        const joinedRoom = await joinRoom(params.roomId);
+        if (!active) {
+          await leaveRoom(params.roomId);
+          return;
+        }
+        membershipRef.current = true;
+        setRoom(joinedRoom);
+        heartbeatTimer = window.setInterval(() => {
+          void heartbeatRoom(params.roomId).catch(() => notify("Aktivitas room belum dapat dicatat"));
+        }, 60_000);
+      } catch {
+        if (active) notify("Room tidak dapat dimasuki");
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+      if (heartbeatTimer !== undefined) window.clearInterval(heartbeatTimer);
+      if (membershipRef.current) {
+        void leaveRoom(params.roomId)
+          .then(() => { membershipRef.current = false; })
+          .catch(() => notify("Keluar room belum tersinkron ke server"));
+      }
+    };
   }, [params.roomId, notify]);
 
   async function handleToken() {
@@ -27,9 +58,14 @@ export default function RoomPage() {
       if (result.stub) {
         notify("Voice belum aktif (LiveKit stub)");
         setTokenAvailable(false);
-      } else {
+      } else if (result.token && result.url) {
+        setVoiceToken(result.token);
+        setVoiceUrl(result.url);
         setTokenAvailable(true);
         notify("Token LiveKit tersedia");
+      } else {
+        notify("Voice belum aktif (token LiveKit tidak tersedia)");
+        setTokenAvailable(false);
       }
     } catch {
       notify("Voice belum aktif (LiveKit stub)");
@@ -37,7 +73,15 @@ export default function RoomPage() {
   }
 
   async function handleLeave() {
-    try { await leaveRoom(params.roomId); } catch { /* room detail remains available */ }
+    setVoiceOpen(false);
+    const shouldLeave = membershipRef.current;
+    membershipRef.current = false;
+    try {
+      if (shouldLeave) await leaveRoom(params.roomId);
+    } catch {
+      membershipRef.current = shouldLeave;
+      notify("Keluar room belum tersinkron ke server");
+    }
     notify("Keluar dari room");
     router.replace("/explore");
   }
@@ -54,8 +98,18 @@ export default function RoomPage() {
       <small>Host: {room.hostName}</small>
       <div className="room-detail-listeners"><Users size={16} /> {room.listenerCount} pendengar</div>
       <button className="primary-button" type="button" onClick={() => void handleToken()}><Mic2 size={17} /> Ambil Token</button>
-      {tokenAvailable && <button className="room-leave-button" type="button" onClick={() => notify("Voice client LiveKit menyusul")}>Gabung Voice</button>}
+      {tokenAvailable && !voiceOpen && <button className="room-leave-button" type="button" onClick={() => setVoiceOpen(true)}>Gabung Voice</button>}
       <button className="room-leave-button" type="button" onClick={() => void handleLeave()}>Keluar</button>
+      {voiceOpen && (
+        <div className="voice-room-overlay" role="dialog" aria-modal="true" aria-label="Panggilan LiveKit">
+          <VoiceRoomClient
+            token={voiceToken}
+            url={voiceUrl}
+            roomName={room.name}
+            onLeave={() => void handleLeave()}
+          />
+        </div>
+      )}
     </div>
   );
 }

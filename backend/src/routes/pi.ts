@@ -88,7 +88,10 @@ router.post("/verify", requireAuth, verifyAppCheck, financialRateLimit, async (r
         idempotencyKey: `pi:${parsed.data.paymentId}`,
         metadata: { piPaymentId: parsed.data.paymentId, status: result.status }
       });
-      if (!(typeof ledgerResult === "object" && "duplicated" in ledgerResult && ledgerResult.duplicated)) {
+      const alreadyCredited = typeof ledgerResult === "object"
+        && "duplicated" in ledgerResult
+        && ledgerResult.duplicated;
+      if (!alreadyCredited) {
         await writeAuditLog({
           actorUid: authedReq.user.uid,
           action: "pi_ledger_credit",
@@ -98,6 +101,13 @@ router.post("/verify", requireAuth, verifyAppCheck, financialRateLimit, async (r
           requestId: (req as RequestContext).requestId
         }).catch(() => undefined);
       }
+      res.json({
+        ...result,
+        ledgerCredited: !alreadyCredited,
+        ledgerAlreadyCredited: alreadyCredited,
+        successful: true
+      });
+      return;
     }
     res.json({ ...result, ledgerCredited: successful });
   } catch {

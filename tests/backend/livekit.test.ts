@@ -2,7 +2,10 @@ import express, { type NextFunction, type Request, type Response } from "express
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const state = vi.hoisted(() => ({ rooms: new Map<string, Record<string, unknown>>() }));
+const state = vi.hoisted(() => ({
+  rooms: new Map<string, Record<string, unknown>>(),
+  members: new Map<string, Record<string, unknown>>()
+}));
 
 vi.mock("livekit-server-sdk", () => ({
   AccessToken: class {
@@ -17,12 +20,20 @@ vi.mock("livekit-server-sdk", () => ({
 
 vi.mock("../../backend/src/lib/firebaseAdmin.js", () => {
   const db = {
-    collection: () => ({
+    collection: (collection: string) => ({
       doc: (id: string) => ({
         get: async () => {
-          const value = state.rooms.get(id);
+          const value = collection === "voice_rooms" ? state.rooms.get(id) : undefined;
           return { exists: Boolean(value), id, data: () => value };
-        }
+        },
+        collection: () => ({
+          doc: (uid: string) => ({
+            get: async () => {
+              const value = state.members.get(`${id}/${uid}`);
+              return { exists: Boolean(value), id: uid, data: () => value };
+            }
+          })
+        })
       })
     })
   };
@@ -43,7 +54,9 @@ import { createLiveKitAdapter } from "../../backend/src/services/adapters/liveki
 
 beforeEach(() => {
   state.rooms.clear();
+  state.members.clear();
   state.rooms.set("room-1", { id: "room-1", name: "Test Room", category: "ngobrol", listenerCount: 1 });
+  state.members.set("room-1/user-1", { uid: "user-1", joinedAt: new Date() });
   delete process.env.LIVEKIT_API_KEY;
   delete process.env.LIVEKIT_API_SECRET;
   delete process.env.LIVEKIT_URL;

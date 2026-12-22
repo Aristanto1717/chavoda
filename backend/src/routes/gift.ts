@@ -2,7 +2,7 @@ import { Router } from "express";
 import type { Response } from "express";
 import { z } from "zod";
 import { requireAuth, type AuthedRequest } from "../middleware/auth.js";
-import { GIFT_IDS, sendGift } from "../services/giftService.js";
+import { GIFT_CATALOG, GIFT_IDS, sendGift } from "../services/giftService.js";
 import { financialRateLimit } from "../middleware/rateLimit.js";
 import { writeAuditLog } from "../services/auditService.js";
 import type { RequestContext } from "../middleware/requestContext.js";
@@ -12,9 +12,13 @@ const router = Router();
 const giftRequestSchema = z.object({
   receiverId: z.string().trim().min(1).max(128),
   giftId: z.enum(GIFT_IDS),
-  quantity: z.number().int().min(1).max(99).default(1),
+  quantity: z.number().refine(Number.isSafeInteger).int().min(1).max(99).default(1),
   message: z.string().trim().max(200).optional(),
   idempotencyKey: z.string().trim().min(8).max(128).regex(/^[A-Za-z0-9._:-]+$/)
+});
+
+router.get("/catalog", requireAuth, (_req, res: Response) => {
+  res.json(Object.entries(GIFT_CATALOG).map(([id, gift]) => ({ id, ...gift })));
 });
 
 router.post("/send", requireAuth, verifyAppCheck, financialRateLimit, async (req, res: Response) => {

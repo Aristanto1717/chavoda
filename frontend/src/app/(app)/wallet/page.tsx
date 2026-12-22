@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Trophy, Wallet as WalletIcon } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { useAppServices } from "@/components/layout/AppShell";
@@ -61,11 +61,68 @@ export default function WalletPage() {
   const [piAmount, setPiAmount] = useState("1.000000");
   const [piMemo, setPiMemo] = useState("PiTalk top up");
   const [piFormOpen, setPiFormOpen] = useState(false);
+  const [piStatus, setPiStatus] = useState<"loading" | "enabled" | "disabled">("loading");
+  const [piPayment, setPiPayment] = useState<{
+    paymentId: string;
+    status: string;
+    amount: string;
+    paymentUrl?: string;
+    qrCodeUrl?: string;
+    deepLink?: string;
+    instruction?: string;
+  } | null>(null);
+  const [piPolling, setPiPolling] = useState(false);
+  const [piPaymentError, setPiPaymentError] = useState<string | null>(null);
+  const piPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const piPollAttemptsRef = useRef(0);
+
+  const stopPiPolling = useCallback(() => {
+    if (piPollRef.current) clearInterval(piPollRef.current);
+    piPollRef.current = null;
+    piPollAttemptsRef.current = 0;
+    setPiPolling(false);
+  }, []);
+
+  useEffect(() => () => {
+    if (piPollRef.current) clearInterval(piPollRef.current);
+  }, []);
+
+  async function pollPiPayment(paymentId: string) {
+    if (piPollRef.current) clearInterval(piPollRef.current);
+    piPollAttemptsRef.current = 0;
+    piPollRef.current = setInterval(() => {
+      piPollAttemptsRef.current += 1;
+      void verifyPiPayment(paymentId)
+        .then(async (result) => {
+          const successful = ["success", "succeeded", "completed", "complete", "paid"].includes(result.status.toLowerCase());
+          if (!successful) return;
+          stopPiPolling();
+          await refreshWallet();
+          setPiPayment((current) => current ? { ...current, status: result.status } : current);
+          setRetryCount((count) => count + 1);
+          setPiPaymentError(null);
+          notify("Pi asset berhasil ditambahkan");
+        })
+        .catch(() => {
+          setPiPaymentError("Verifikasi pembayaran belum tersedia. Polling akan terus dicoba.");
+        });
+      if (piPollAttemptsRef.current >= 60) {
+        stopPiPolling();
+        setPiPaymentError("Pembayaran belum terverifikasi dalam waktu 3 menit. Kamu dapat mencoba verify lagi.");
+      }
+    }, 3000);
+  }
 
   useEffect(() => {
     void getPiStatus()
-      .then((status) => setPiEnabled(status.enabled))
-      .catch(() => setPiEnabled(false));
+      .then((status) => {
+        setPiEnabled(status.enabled);
+        setPiStatus(status.enabled ? "enabled" : "disabled");
+      })
+      .catch(() => {
+        setPiEnabled(false);
+        setPiStatus("disabled");
+      });
   }, []);
 
   async function handlePiTopUp() {
@@ -73,12 +130,22 @@ export default function WalletPage() {
       notify("Segera hadir");
       return;
     }
+    const amountPattern = /^\d+(?:\.\d{1,6})?$/;
+    if (!amountPattern.test(piAmount.trim()) || /^0(?:\.0*)?$/.test(piAmount.trim())) {
+      setPiPaymentError("Jumlah Pi harus berupa angka positif dengan maksimal 6 desimal.");
+      return;
+    }
+    if (!piMemo.trim()) {
+      setPiPaymentError("Memo pembayaran wajib diisi.");
+      return;
+    }
     try {
       const payment = await createPiPayment({ amount: piAmount, memo: piMemo, idempotencyKey: crypto.randomUUID() });
-      await verifyPiPayment(payment.paymentId);
-      await refreshWallet();
-      notify("Pi asset diperbarui");
-      setPiFormOpen(false);
+      setPiPayment(payment);
+      setPiPaymentError(null);
+      setPiPolling(true);
+      notify("Pembayaran Pi dibuat. Selesaikan instruksi pembayaran.");
+      void pollPiPayment(payment.paymentId);
     } catch (error) {
       notify(error instanceof Error ? error.message : "Top Up Pi belum dapat diproses");
     }
@@ -127,12 +194,28 @@ export default function WalletPage() {
       </div>
       {piFormOpen ? (
         <div className="pi-topup-form">
+          <small>Pi Sandbox {piStatus === "enabled" ? "Aktif" : piStatus === "disabled" ? "Belum aktif" : "Memuat status..."}</small>
           <label htmlFor="pi-topup-amount"><span>Jumlah Pi</span><input id="pi-topup-amount" value={piAmount} onChange={(event) => setPiAmount(event.target.value)} /></label>
           <label htmlFor="pi-topup-memo"><span>Memo</span><input id="pi-topup-memo" value={piMemo} maxLength={200} onChange={(event) => setPiMemo(event.target.value)} /></label>
-          <button type="button" className="primary-button" onClick={() => void handlePiTopUp()}>Lanjutkan Top Up</button>
+          <button type="button" className="primary-button" disabled={!piEnabled || piPolling} onClick={() => void handlePiTopUp()}>{piPolling ? "Memverifikasi..." : "Lanjutkan Top Up"}</button>
+          {piPayment && (
+            <div className="pi-payment-instructions" role="status" aria-live="polite">
+              <strong>Instruksi Pembayaran Pi</strong>
+              <small>Status: {piPayment.status}</small>
+              {piPayment.instruction && <p>{piPayment.instruction}</p>}
+              {piPayment.qrCodeUrl && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={piPayment.qrCodeUrl} alt="QR pembayaran Pi" />
+              )}
+              {piPayment.deepLink && <a href={piPayment.deepLink} target="_blank" rel="noreferrer">Buka melalui aplikasi Pi</a>}
+              {piPayment.paymentUrl && <a href={piPayment.paymentUrl} target="_blank" rel="noreferrer">Buka URL pembayaran Pi</a>}
+              {piPolling && <small>Memeriksa status pembayaran setiap 3 detik...</small>}
+              {piPaymentError && <p className="gift-form-error" role="alert">{piPaymentError}</p>}
+            </div>
+          )}
         </div>
       ) : (
-        <button className="wallet-soon-button" type="button" onClick={() => piEnabled ? setPiFormOpen(true) : notify("Segera hadir")}>Top Up Pi · {piEnabled ? "Aktif" : "Segera hadir"}</button>
+        <button className="wallet-soon-button" type="button" disabled={piStatus !== "enabled"} onClick={() => piEnabled ? setPiFormOpen(true) : notify("Segera hadir")}>Top Up Pi · {piStatus === "enabled" ? "Aktif" : piStatus === "loading" ? "Memuat..." : "Segera hadir"}</button>
       )}
       <SampleNote>Saldo diperoleh dari wallet API. Aset Pi, gift credit, dan reward tetap dicatat terpisah.</SampleNote>
 

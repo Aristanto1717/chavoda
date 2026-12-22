@@ -5,13 +5,15 @@ import Link from "next/link";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import BottomNav from "./BottomNav";
 import { useAuth } from "@/context/AuthContext";
-import { getMyWallet, getNotifications, type ApiWallet } from "@/lib/api";
+import { getMyWallet, getUnreadNotificationCount, type ApiWallet } from "@/lib/api";
 
 interface AppServices {
   notify: (message: string) => void;
   wallet: ApiWallet | null;
   walletLoading: boolean;
   refreshWallet: () => Promise<ApiWallet | null>;
+  unreadNotifications: number;
+  refreshUnreadNotifications: () => Promise<void>;
 }
 
 const AppServicesContext = createContext<AppServices | null>(null);
@@ -46,6 +48,16 @@ export default function AppShell({ children }: { children: ReactNode }) {
     return result;
   }, [user]);
 
+  const refreshUnreadNotifications = useCallback(async (): Promise<void> => {
+    if (!user) {
+      setUnreadNotifications(0);
+      return;
+    }
+    try {
+      setUnreadNotifications(await getUnreadNotificationCount());
+    } catch { /* retain the last known count when the API is temporarily unavailable */ }
+  }, [user]);
+
   useEffect(() => {
     if (!user) return;
     let mounted = true;
@@ -62,9 +74,15 @@ export default function AppShell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!user) return;
-    void getNotifications()
-      .then((items) => setUnreadNotifications(items.filter((item) => item.read !== true).length))
-      .catch(() => setUnreadNotifications(0));
+    void getUnreadNotificationCount()
+      .then(setUnreadNotifications)
+      .catch(() => undefined);
+    const timer = window.setInterval(() => {
+      void getUnreadNotificationCount()
+        .then(setUnreadNotifications)
+        .catch(() => undefined);
+    }, 30_000);
+    return () => window.clearInterval(timer);
   }, [user]);
 
   useEffect(() => () => {
@@ -75,7 +93,14 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const walletLoading = Boolean(user && walletResult?.uid !== user.uid);
 
   return (
-    <AppServicesContext.Provider value={{ notify, wallet, walletLoading, refreshWallet }}>
+    <AppServicesContext.Provider value={{
+      notify,
+      wallet,
+      walletLoading,
+      refreshWallet,
+      unreadNotifications,
+      refreshUnreadNotifications,
+    }}>
       <main className="pitalk-app">
         <div className="app-shell">
           <header className="app-header">

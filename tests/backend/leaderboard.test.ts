@@ -9,9 +9,14 @@ vi.mock("../../backend/src/lib/firebaseAdmin.js", () => {
   const db = {
     collection: (name: string) => {
       if (name === "users") {
-        return {
-          doc: (uid: string) => ({ id: uid, path: `users/${uid}` })
-        };
+        return { doc: (uid: string) => ({
+          id: uid,
+          path: `users/${uid}`,
+          get: async () => {
+            const data = state.users.get(uid);
+            return { id: uid, exists: Boolean(data), data: () => data };
+          }
+        }) };
       }
       let conditions: Array<[string, unknown]> = [];
       const query = {
@@ -43,7 +48,7 @@ vi.mock("../../backend/src/lib/firebaseAdmin.js", () => {
   return { db };
 });
 
-import { getLeaderboard, leaderboardStartDate } from "../../backend/src/services/leaderboardService.js";
+import { getLeaderboard, getMyLeaderboardRank, leaderboardStartDate } from "../../backend/src/services/leaderboardService.js";
 
 beforeEach(() => {
   state.ledger = [];
@@ -107,5 +112,20 @@ describe("leaderboard service", () => {
     state.ledger = [{ userId: "user-a", type: "gift_credit", direction: "credit", amount: 500, createdAt: new Date() }];
     const entries = await getLeaderboard({ period: "yearly", limit: 20 });
     expect(entries).toEqual([]);
+  });
+
+  it("returns the exact profile rank even when the user is outside the top 100", async () => {
+    const now = new Date();
+    state.ledger = Array.from({ length: 101 }, (_, index) => ({
+      userId: `user-${String(index).padStart(3, "0")}`,
+      type: "reward",
+      direction: "credit",
+      amount: 1,
+      createdAt: new Date(now.getTime() + index)
+    }));
+    state.users.set("user-100", { displayName: "Rank 101", photoURL: "" });
+
+    const rank = await getMyLeaderboardRank({ period: "weekly", uid: "user-100" });
+    expect(rank).toMatchObject({ rank: 101, uid: "user-100", displayName: "Rank 101", score: 1 });
   });
 });

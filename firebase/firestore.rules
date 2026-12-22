@@ -33,6 +33,28 @@ service cloud.firestore {
     match /events/{eventId} {
       allow read: if signedIn();
       allow write: if false;
+
+      match /users/{uid} {
+        allow read: if signedIn();
+        allow write: if false;
+      }
+    }
+
+    match /event_participants/{eventId}/users/{uid} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    match /friend_requests/{requestId} {
+      allow read: if signedIn()
+                  && (resource.data.fromUid == request.auth.uid
+                      || resource.data.toUid == request.auth.uid);
+      allow write: if false;
+    }
+
+    match /friendships/{uid}/friends/{friendUid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow write: if false;
     }
 
     match /gift_transactions/{operationId} {

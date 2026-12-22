@@ -98,6 +98,13 @@ beforeEach(() => {
 });
 
 describe("POST /api/gift/send", () => {
+  it("returns catalog data from the backend source of truth", async () => {
+    const response = await request(app).get("/api/gift/catalog").set("Authorization", "Bearer sender-token");
+    expect(response.status).toBe(200);
+    expect(response.body).toContainEqual({ id: "love", name: "Love", priceCredit: 20 });
+    expect(response.body).toHaveLength(6);
+  });
+
   it("rejects sending a gift to self with 403", async () => {
     const response = await request(app)
       .post("/api/gift/send")
@@ -172,5 +179,35 @@ describe("POST /api/gift/send", () => {
     expect(state.wallets.get("sender-1")?.giftCredit).toBe(80);
     expect(state.wallets.get("receiver-1")?.giftCredit).toBe(25);
     expect(state.ledger.size).toBe(3);
+  });
+
+  it("rejects reusing an idempotency key for a different gift payload", async () => {
+    const body = giftRequest();
+    const first = await request(app)
+      .post("/api/gift/send")
+      .set("Authorization", "Bearer sender-token")
+      .send(body);
+    const collision = await request(app)
+      .post("/api/gift/send")
+      .set("Authorization", "Bearer sender-token")
+      .send(giftRequest({ quantity: 2 }));
+
+    expect(first.status).toBe(200);
+    expect(collision.status).toBe(409);
+    expect(state.wallets.get("sender-1")?.giftCredit).toBe(80);
+    expect(state.wallets.get("receiver-1")?.giftCredit).toBe(25);
+  });
+
+  it("rejects an idempotency key owned by a different sender", async () => {
+    await request(app)
+      .post("/api/gift/send")
+      .set("Authorization", "Bearer sender-token")
+      .send(giftRequest());
+    const collision = await request(app)
+      .post("/api/gift/send")
+      .set("Authorization", "Bearer receiver-token")
+      .send(giftRequest({ receiverId: "sender-1" }));
+
+    expect(collision.status).toBe(409);
   });
 });

@@ -34,14 +34,36 @@ router.get("/", requireAuth, async (req, res: Response) => {
   }
 });
 
+router.get("/unread-count", requireAuth, async (req, res: Response) => {
+  const authedReq = req as AuthedRequest;
+  try {
+    const count = await db.collection("notifications").doc(authedReq.user.uid).collection("items")
+      .where("read", "==", false)
+      .count()
+      .get();
+    res.json({ count: count.data().count });
+  } catch {
+    res.status(500).json({ error: "Unable to retrieve unread notification count." });
+  }
+});
+
 router.post("/read-all", requireAuth, async (req, res: Response) => {
   const authedReq = req as AuthedRequest;
   try {
-    const snapshot = await db.collection("notifications").doc(authedReq.user.uid).collection("items").get();
-    const batch = db.batch();
-    snapshot.docs.forEach((document) => batch.update(document.ref, { read: true }));
-    await batch.commit();
-    res.json({ ok: true });
+    let marked = 0;
+    while (true) {
+      const snapshot = await db.collection("notifications").doc(authedReq.user.uid).collection("items")
+        .where("read", "==", false)
+        .limit(450)
+        .get();
+      if (snapshot.empty || snapshot.docs.length === 0) break;
+      const batch = db.batch();
+      snapshot.docs.forEach((document) => batch.update(document.ref, { read: true }));
+      await batch.commit();
+      marked += snapshot.docs.length;
+      if (snapshot.docs.length < 450) break;
+    }
+    res.json({ ok: true, marked });
   } catch {
     res.status(500).json({ error: "Unable to mark notifications read." });
   }

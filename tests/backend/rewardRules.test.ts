@@ -28,9 +28,21 @@ vi.mock("../../backend/src/lib/firebaseAdmin.js", () => {
         collection: () => ({
           doc: (id = `notice-${Math.random().toString(36).slice(2)}`) => ({
             id,
-            set: async (data: Record<string, unknown>) => { state.notifications.set(`${uid}/${id}`, data); }
+            set: async (data: Record<string, unknown>, options?: { merge?: boolean }) => {
+              const key = `${uid}/${id}`;
+              state.notifications.set(key, options?.merge
+                ? { ...(state.notifications.get(key) ?? {}), ...data }
+                : data);
+            }
           }),
-          orderBy: () => ({ limit: () => ({ get: async () => ({ docs: [] }) }) })
+          orderBy: () => ({ limit: () => ({ get: async () => ({ docs: [] }) }) }),
+          where: (field: string, _operator: string, value: unknown) => ({
+            count: () => ({
+              get: async () => ({
+                data: () => ({ count: [...state.notifications.entries()].filter(([key, data]) => key.startsWith(`${uid}/`) && data[field] === value).length })
+              })
+            })
+          })
         })
       })
     }),
@@ -90,5 +102,18 @@ describe("reward earning rules", () => {
     const notificationId = [...state.notifications.keys()][0].split("/")[1];
     const response = await request(app).post(`/api/notifications/${notificationId}/read`).set("Authorization", "Bearer token").send();
     expect(response.status).toBe(200);
+  });
+
+  it("reports an accurate unread notification count", async () => {
+    const app = express();
+    app.use(express.json());
+    app.use("/api/notifications", notificationsRouter);
+    await notifyUser("user-1", { title: "Belum dibaca", body: "Isi" });
+    const readId = await notifyUser("user-1", { title: "Sudah dibaca", body: "Isi" });
+    await request(app).post(`/api/notifications/${readId}/read`).set("Authorization", "Bearer token").send();
+
+    const response = await request(app).get("/api/notifications/unread-count").set("Authorization", "Bearer token");
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ count: 1 });
   });
 });
