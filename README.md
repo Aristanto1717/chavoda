@@ -1,6 +1,10 @@
-# PiTalk
+# Chavoda
 
-PiTalk adalah aplikasi obrolan suara sosial dengan masuk menggunakan Google dan fondasi dompet internal. Phase 1 membangun identitas, inisialisasi profil, catatan dompet, API terotentikasi di backend, dan kontrol akses finansial Firestore.
+**Chavoda — Chat Voice Dating**
+
+Chavoda adalah aplikasi obrolan suara sosial dengan masuk menggunakan Google dan fondasi dompet internal. Phase 1 membangun identitas, inisialisasi profil, catatan dompet, API terotentikasi di backend, dan kontrol akses finansial Firestore.
+
+UI aplikasi yang aktif dan diluncurkan adalah Next.js di `frontend/`. Berkas `docs/legacy/ui-preview.html` hanya merupakan preview statis lama dan tidak digunakan oleh proses build atau deployment.
 
 ## Status Phase 1
 
@@ -54,7 +58,7 @@ Deployment staging disiapkan untuk pengujian manual. Tidak ada skrip di reposito
 
 ## Penguatan dan Kesiapan Produksi
 
-PiTalk memiliki request ID, pembatasan laju in-memory global dan per endpoint, penanganan 500 yang terstandarisasi, readiness check, serta audit log untuk tindakan finansial sensitif.
+Chavoda memiliki request ID, pembatasan laju in-memory global dan per endpoint, penanganan 500 yang terstandarisasi, readiness check, serta audit log untuk tindakan finansial sensitif.
 
 - Deployment multi-instance harus menggunakan Redis atau pembatasan laju API gateway karena batas in-memory hanya berlaku per instance.
 - `GET /health` adalah pemeriksaan liveness; `GET /ready` memverifikasi konektivitas Firestore.

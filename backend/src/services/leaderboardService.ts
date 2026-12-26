@@ -102,7 +102,7 @@ export async function getLeaderboard(input: {
       uid,
       displayName: typeof profile?.displayName === "string" && profile.displayName.trim()
         ? profile.displayName.trim()
-        : "PiTalk User",
+        : "Chavoda User",
       photoURL: typeof profile?.photoURL === "string" ? profile.photoURL : "",
       score: aggregate.score
     };
@@ -127,7 +127,7 @@ export async function getMyLeaderboardRank(input: {
     uid: input.uid,
     displayName: typeof data?.displayName === "string" && data.displayName.trim()
       ? data.displayName.trim()
-      : "PiTalk User",
+      : "Chavoda User",
     photoURL: typeof data?.photoURL === "string" ? data.photoURL : "",
     score: sorted[position][1].score
   };

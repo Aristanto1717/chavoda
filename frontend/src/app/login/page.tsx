@@ -35,13 +35,13 @@ export default function LoginPage() {
         <div className="login-decoration decoration-left"><AudioLines size={28} /></div>
         <div className="login-decoration decoration-right"><Headphones size={24} /></div>
         <div className="login-brand"><span className="login-logo"><Mic2 size={30} fill="currentColor" /></span><span className="login-coin">P</span></div>
-        <p className="login-kicker"><Sparkles size={13} /> VOICE • FRIENDS • FUN</p>
-        <div className="login-wordmark">PITALK</div>
-        <p className="login-tagline">Social Voice Chat · Powered by Pi Network</p>
+        <p className="login-kicker"><Sparkles size={13} /> CHAT • VOICE • DATING</p>
+        <div className="login-wordmark">CHAVODA</div>
+        <p className="login-tagline">Chat Voice Dating</p>
 
         <div className="login-welcome">
           <h1>Selamat datang!</h1>
-          <p>Masuk untuk terhubung dengan<br />komunitas PiTalk</p>
+          <p>Masuk untuk terhubung dengan<br />komunitas Chavoda</p>
         </div>
 
         {error && <p className="login-error" role="alert">{error}</p>}
@@ -54,7 +54,7 @@ export default function LoginPage() {
           <button type="button" className="login-method unavailable-method" disabled title="Segera hadir"><Mail size={17} /> Lanjutkan dengan Email <small>Segera</small></button>
         </div>
 
-        <div className="login-safe-note"><span className="safe-coin">P</span><span><strong>Pi account tidak dibutuhkan</strong><small>Gunakan PiTalk dengan akun Google kamu.</small></span></div>
+        <div className="login-safe-note"><span className="safe-coin">P</span><span><strong>Pi account tidak dibutuhkan</strong><small>Gunakan Chavoda dengan akun Google kamu.</small></span></div>
         <div className="login-sound-wave"><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /></div>
         <p className="login-terms">Dengan melanjutkan, kamu menyetujui <b>Ketentuan Layanan</b> dan <b>Kebijakan Privasi</b>.</p>
       </section>

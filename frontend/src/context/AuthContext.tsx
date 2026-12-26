@@ -48,7 +48,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!initializedUsers.current.has(currentUser.uid)) {
         initializedUsers.current.add(currentUser.uid);
         void ensureProfile().catch((error: unknown) => {
-          console.error("PiTalk profile initialization failed:", error);
+          console.error("Chavoda profile initialization failed:", error);
           if (active && firebaseAuth.currentUser?.uid === currentUser.uid) {
             setProfileError(
               error instanceof Error

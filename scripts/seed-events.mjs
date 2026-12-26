@@ -26,7 +26,7 @@ const nextWeek = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
 const events = [
   {
     id: "pitalk-weekly-music",
-    title: "PiTalk Music Night",
+    title: "Chavoda Music Night",
     description: "Ngobrol santai sambil berbagi lagu favorit komunitas.",
     startAt: tomorrow,
     endAt: new Date(tomorrow.getTime() + 2 * 60 * 60 * 1000),

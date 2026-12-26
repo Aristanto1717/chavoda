@@ -1,4 +1,4 @@
-# PiTalk Cost and Quota Alerts
+# Chavoda Cost and Quota Alerts
 
 ## Spark free tier
 
@@ -24,7 +24,7 @@ Budget alerts require a Blaze billing account:
 2. Create a budget for project `pitalk-9eb51`.
 3. Set a monthly amount based on an early production estimate.
 4. Enable alert thresholds such as 50%, 80%, and 100%.
-5. Add an email or Pub/Sub notification channel for the PiTalk operator.
+5. Add an email or Pub/Sub notification channel for the Chavoda operator.
 
 Example alert setup: 50% warning, 80% warning, and 100% critical. Keep an additional alert at an absolute monthly budget near the expected launch cost instead of relying only on percentage thresholds.
 

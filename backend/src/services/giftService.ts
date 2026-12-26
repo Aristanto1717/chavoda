@@ -1,5 +1,4 @@
 import { db, FieldValue } from "../lib/firebaseAdmin.js";
-import { awardGiftReceived } from "./rewardRulesService.js";
 import { notifyUser } from "../routes/notifications.js";
 
 export const GIFT_IDS = ["love", "flower", "crown", "star", "diamond", "rocket"] as const;
@@ -120,10 +119,30 @@ export async function sendGift(input: SendGiftInput): Promise<SendGiftResult> {
 
     const senderLedgerId = `${operationId}:debit`;
     const receiverLedgerId = `${operationId}:credit`;
+    const rewardLedgerId = `gift-reward:${receiverLedgerId}`;
+    const rewardAmount = Math.floor(total / 10);
     const timestamp = FieldValue.serverTimestamp();
 
     transaction.update(senderWalletRef, { giftCredit: nextSenderBalance, updatedAt: timestamp });
-    transaction.update(receiverWalletRef, { giftCredit: nextReceiverBalance, updatedAt: timestamp });
+    if (rewardAmount > 0) {
+      const receiverRewardBalance = typeof receiverWallet.withdrawableReward === "number"
+        ? receiverWallet.withdrawableReward
+        : 0;
+      if (!Number.isSafeInteger(receiverRewardBalance) || receiverRewardBalance < 0) {
+        throw makeError(500, "Receiver reward balance is invalid.");
+      }
+      const nextReceiverRewardBalance = receiverRewardBalance + rewardAmount;
+      if (!Number.isSafeInteger(nextReceiverRewardBalance)) {
+        throw makeError(409, "Receiver reward balance exceeds the supported range.");
+      }
+      transaction.update(receiverWalletRef, {
+        giftCredit: nextReceiverBalance,
+        withdrawableReward: nextReceiverRewardBalance,
+        updatedAt: timestamp
+      });
+    } else {
+      transaction.update(receiverWalletRef, { giftCredit: nextReceiverBalance, updatedAt: timestamp });
+    }
 
     // Paired ledger records and both wallet updates commit atomically; the transaction marker
     // stores the stable response for idempotent retries of this sender's request.
@@ -157,6 +176,22 @@ export async function sendGift(input: SendGiftInput): Promise<SendGiftResult> {
       },
       createdAt: timestamp
     });
+    if (rewardAmount > 0) {
+      transaction.set(db.collection("ledger").doc(rewardLedgerId), {
+        id: rewardLedgerId,
+        userId: input.receiverId,
+        type: "reward",
+        direction: "credit",
+        amount: rewardAmount,
+        idempotencyKey: rewardLedgerId,
+        metadata: {
+          rule: "gift_received",
+          giftLedgerId: receiverLedgerId,
+          giftAmount: total
+        },
+        createdAt: timestamp
+      });
+    }
 
     const result: SendGiftResult = {
       ok: true,
@@ -178,13 +213,6 @@ export async function sendGift(input: SendGiftInput): Promise<SendGiftResult> {
     });
     return { result, replayed: false };
   });
-
-  const creditLedgerId = `${operationId}:credit`;
-  try {
-    await awardGiftReceived({ receiverId: input.receiverId, giftLedgerId: creditLedgerId, giftAmount: total });
-  } catch {
-    console.warn("[reward] Gift reward award failed");
-  }
 
   if (!outcome.replayed) {
     try {

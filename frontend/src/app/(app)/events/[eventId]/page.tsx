@@ -2,11 +2,11 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { useParams } from "next/navigation";
-import { getEvent, getEventParticipants, getMyProfile, joinEvent, leaveEvent, updateEvent, type EventParticipantsResponse, type PiTalkEvent } from "@/lib/api";
+import { getEvent, getEventParticipants, getMyProfile, joinEvent, leaveEvent, updateEvent, type EventParticipantsResponse, type ChavodaEvent } from "@/lib/api";
 
 export default function EventDetailPage() {
   const params = useParams<{ eventId: string }>();
-  const [event, setEvent] = useState<PiTalkEvent | null>(null);
+  const [event, setEvent] = useState<ChavodaEvent | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState("");

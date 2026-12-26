@@ -77,7 +77,7 @@ router.post("/join", requireAuth, async (req, res: Response) => {
     const preferences = { gender, birthYear, genderPreference, ageRange };
     const displayName = typeof userData.displayName === "string" && userData.displayName.trim()
       ? userData.displayName.trim()
-      : "PiTalk User";
+      : "Chavoda User";
     const ownQueueRef = db.collection("match_queue").doc(authedReq.user.uid);
     const waiting = await db.collection("match_queue")
       .where("status", "==", "waiting")

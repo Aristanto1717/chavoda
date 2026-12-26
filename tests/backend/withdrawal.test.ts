@@ -19,20 +19,35 @@ vi.mock("../../backend/src/lib/firebaseAdmin.js", () => {
   };
 
   const db = {
-    collection: (collection: string) => ({
-      doc: (id?: string) => {
-        const resolvedId = id ?? `auto-${Math.random().toString(36).slice(2)}`;
-        const reference = doc(collection, resolvedId);
-        return {
-          ...reference,
-          get: async () => {
-            const value = collectionMap(collection).get(resolvedId);
-            return { exists: Boolean(value), id: resolvedId, data: () => value };
-          },
-          set: async (data: Record<string, unknown>) => { collectionMap(collection).set(resolvedId, data); }
-        };
-      }
-    }),
+    collection: (collection: string) => {
+      const query = { filters: [] as Array<[string, string, unknown]> };
+      const collectionRef = {
+        doc: (id?: string) => {
+          const resolvedId = id ?? `auto-${Math.random().toString(36).slice(2)}`;
+          const reference = doc(collection, resolvedId);
+          return {
+            ...reference,
+            get: async () => {
+              const value = collectionMap(collection).get(resolvedId);
+              return { exists: Boolean(value), id: resolvedId, data: () => value };
+            },
+            set: async (data: Record<string, unknown>) => { collectionMap(collection).set(resolvedId, data); }
+          };
+        },
+        where: (field: string, operator: string, value: unknown) => {
+          query.filters.push([field, operator, value]);
+          return collectionRef;
+        },
+        orderBy: () => collectionRef,
+        limit: () => collectionRef,
+        get: async () => ({
+          docs: [...collectionMap(collection)].filter(([, data]) =>
+            query.filters.every(([field, operator, value]) => operator === "==" && data[field] === value)
+          ).map(([id, data]) => ({ id, data: () => data }))
+        })
+      };
+      return collectionRef;
+    },
     runTransaction: async (callback: (transaction: unknown) => unknown) => {
       const writes: Array<{ operation: "set" | "update"; path: string; data: Record<string, unknown> }> = [];
       const transaction = {
@@ -91,6 +106,8 @@ function withdrawalRequest(overrides: Record<string, unknown> = {}) {
 }
 
 beforeEach(() => {
+  process.env.WITHDRAWAL_ENCRYPTION_KEY = "11".repeat(32);
+  process.env.WITHDRAWAL_HASH_SALT = "withdrawal-test-salt-with-at-least-32-bytes";
   state.wallets.clear();
   state.users.clear();
   state.ledger.clear();
@@ -111,7 +128,35 @@ describe("reward withdrawal", () => {
     expect(response.status).toBe(200);
     expect(state.wallets.get("user-1")?.withdrawableReward).toBe(70);
     expect(state.ledger.get("withdraw-test-001")?.direction).toBe("debit");
-    expect([...state.requests.values()].some((item) => item.status === "pending")).toBe(true);
+    const storedRequest = [...state.requests.values()].find((item) => item.status === "pending");
+    expect(storedRequest).toBeDefined();
+    expect(storedRequest).not.toHaveProperty("accountRef");
+    expect(storedRequest).toMatchObject({
+      accountRefMasked: "pi-a****nt-1",
+      accountRefCiphertext: expect.any(String),
+      accountRefIv: expect.any(String),
+      accountRefTag: expect.any(String)
+    });
+    expect(JSON.stringify(storedRequest)).not.toContain("pi-account-1");
+  });
+
+  it("returns only masked account references from user and admin withdrawal endpoints", async () => {
+    await request(app).post("/api/reward/withdraw").set("Authorization", "Bearer user-token").send(withdrawalRequest());
+
+    const userResponse = await request(app)
+      .get("/api/reward/withdrawals/me")
+      .set("Authorization", "Bearer user-token");
+    const adminResponse = await request(app)
+      .get("/api/reward/withdrawals")
+      .set("Authorization", "Bearer admin-token");
+
+    for (const response of [userResponse, adminResponse]) {
+      expect(response.status).toBe(200);
+      expect(JSON.stringify(response.body)).not.toContain("pi-account-1");
+      expect(JSON.stringify(response.body)).not.toContain("accountRefCiphertext");
+      expect(response.body[0]).toMatchObject({ accountRefMasked: "pi-a****nt-1" });
+      expect(response.body[0]).not.toHaveProperty("accountRef");
+    }
   });
 
   it("replays the same idempotency key without double hold", async () => {

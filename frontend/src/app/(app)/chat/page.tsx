@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { PageTitle } from "@/components/ui/PiTalkUI";
+import { PageTitle } from "@/components/ui/ChavodaUI";
 import { createChatThread, discoverUsers, getChatThreads, getFriends, type ChatThread, type DiscoverUser, type FriendProfile } from "@/lib/api";
 import LoadingSkeleton from "@/components/ui/LoadingSkeleton";
 import EmptyState from "@/components/ui/EmptyState";
@@ -85,7 +85,7 @@ export default function ChatPage() {
 
   return (
     <>
-      <PageTitle eyebrow="OBROLANMU" title="Pesan" subtitle="Tetap terhubung dengan teman PiTalk." />
+      <PageTitle eyebrow="OBROLANMU" title="Pesan" subtitle="Tetap terhubung dengan teman Chavoda." />
       <div className="section-row"><label className="search-box"><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari percakapan" /></label><button type="button" className="primary-button" onClick={() => setNewChatOpen((open) => !open)}>Percakapan baru</button></div>
       {newChatOpen && (
         <section className="pi-form-card" aria-label="Cari pengguna untuk percakapan baru">
@@ -127,7 +127,7 @@ export default function ChatPage() {
         {loading ? <LoadingSkeleton count={5} /> : error ? <ErrorState message={error} onRetry={() => void refreshThreads()} /> : visible.length === 0 ? <EmptyState title="Belum ada percakapan" description="Percakapan baru akan muncul di sini." /> : visible.map((thread) => (
           <button key={thread.id} className="chat-item" onClick={() => router.push(`/chat/${thread.id}`)}>
             <span className="chat-avatar avatar-violet">{(thread.otherUserName ?? "PT").charAt(0).toUpperCase()}</span>
-            <span className="chat-copy"><strong>{thread.otherUserName ?? "Percakapan PiTalk"}</strong><small>{thread.lastMessage || "Belum ada pesan"}</small></span>
+            <span className="chat-copy"><strong>{thread.otherUserName ?? "Percakapan Chavoda"}</strong><small>{thread.lastMessage || "Belum ada pesan"}</small></span>
             <span className="chat-meta"><small>{thread.lastMessageAt ? "Terbaru" : ""}</small></span>
           </button>
         ))}

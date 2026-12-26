@@ -1,5 +1,5 @@
 import { db, FieldValue } from "../lib/firebaseAdmin.js";
-import { createHash } from "node:crypto";
+import { createCipheriv, createHash, randomBytes } from "node:crypto";
 
 export type WithdrawalMethod = "pi_wallet" | "bank_transfer";
 export type WithdrawalStatus = "pending" | "approved" | "rejected";
@@ -10,6 +10,58 @@ function makeError(status: number, message: string): WithdrawalServiceError {
   const error = new Error(message) as WithdrawalServiceError;
   error.status = status;
   return error;
+}
+
+function withdrawalEncryptionKey(): Buffer {
+  const configuredKey = process.env.WITHDRAWAL_ENCRYPTION_KEY?.trim();
+  if (!configuredKey) {
+    throw makeError(500, "WITHDRAWAL_ENCRYPTION_KEY is required.");
+  }
+
+  if (/^[A-Fa-f0-9]{64}$/.test(configuredKey)) {
+    return Buffer.from(configuredKey, "hex");
+  }
+
+  const decodedKey = Buffer.from(configuredKey, "base64");
+  if (
+    decodedKey.length !== 32
+    || decodedKey.toString("base64").replace(/=+$/, "") !== configuredKey.replace(/=+$/, "")
+  ) {
+    throw makeError(500, "WITHDRAWAL_ENCRYPTION_KEY must encode exactly 32 bytes.");
+  }
+  return decodedKey;
+}
+
+function hashSalt(): string {
+  const salt = process.env.WITHDRAWAL_HASH_SALT?.trim();
+  if (!salt || Buffer.byteLength(salt, "utf8") < 32) {
+    throw makeError(500, "WITHDRAWAL_HASH_SALT must contain at least 32 bytes.");
+  }
+  return salt;
+}
+
+function hashAccountRef(value: string): string {
+  return createHash("sha256")
+    .update(hashSalt())
+    .update("\0")
+    .update(value)
+    .digest("hex");
+}
+
+function maskAccountRef(value: string): string {
+  if (value.length <= 8) return "****";
+  return `${value.slice(0, 4)}****${value.slice(-4)}`;
+}
+
+function encryptAccountRef(value: string): { ciphertext: string; iv: string; tag: string } {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", withdrawalEncryptionKey(), iv);
+  const ciphertext = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+  return {
+    ciphertext: ciphertext.toString("base64"),
+    iv: iv.toString("base64"),
+    tag: cipher.getAuthTag().toString("base64")
+  };
 }
 
 export interface CreateWithdrawalInput {
@@ -36,7 +88,8 @@ export async function createWithdrawal(input: CreateWithdrawalInput) {
 
   const requestRef = db.collection("withdrawal_requests").doc();
   const normalizedAccountRef = input.accountRef.trim();
-  const accountRefHash = createHash("sha256").update(normalizedAccountRef).digest("hex");
+  const accountRefHash = hashAccountRef(normalizedAccountRef);
+  const encryptedAccountRef = encryptAccountRef(normalizedAccountRef);
   return db.runTransaction(async (transaction) => {
     const ledgerRef = db.collection("ledger").doc(input.idempotencyKey);
     const existingLedger = await transaction.get(ledgerRef);
@@ -93,7 +146,10 @@ export async function createWithdrawal(input: CreateWithdrawalInput) {
       userId: input.userId,
       amount: input.amount,
       method: input.method,
-      accountRef: normalizedAccountRef,
+      accountRefMasked: maskAccountRef(normalizedAccountRef),
+      accountRefCiphertext: encryptedAccountRef.ciphertext,
+      accountRefIv: encryptedAccountRef.iv,
+      accountRefTag: encryptedAccountRef.tag,
       status: "pending",
       createdAt: now,
       updatedAt: now,

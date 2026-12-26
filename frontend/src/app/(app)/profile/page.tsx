@@ -96,7 +96,7 @@ export default function ProfilePage() {
         setIncomingRequests([]);
       });
   }, [user?.displayName, notify]);
-  const displayName = profileDisplayName.trim() || user?.displayName?.trim() || "Teman PiTalk";
+  const displayName = profileDisplayName.trim() || user?.displayName?.trim() || "Teman Chavoda";
   const initial = displayName.charAt(0).toUpperCase() || "T";
 
   useEffect(() => {
@@ -200,7 +200,7 @@ export default function ProfilePage() {
           <span className="verified-badge" aria-hidden="true">✓</span>
         </div>
       </div>
-      <div className="profile-heading"><h1>{displayName}</h1><p>{user?.email ?? ""}</p><span className="member-badge">✦ Anggota PiTalk</span></div>
+      <div className="profile-heading"><h1>{displayName}</h1><p>{user?.email ?? ""}</p><span className="member-badge">✦ Anggota Chavoda</span></div>
       {(!gender || !birthYear) && <p className="profile-completion-note">Lengkapi profil untuk filter match lebih akurat.</p>}
       <section className="profile-services" aria-label="Status layanan">
         <strong>Layanan</strong>

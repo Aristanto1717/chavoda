@@ -1,4 +1,5 @@
-import { auth } from "./firebase";
+import { auth, firebaseAppCheck } from "./firebase";
+import { getAppCheckHeaders } from "./appCheck";
 
 export class ApiError extends Error {
   status: number;
@@ -58,7 +59,7 @@ export interface WithdrawalRequest {
   userId: string;
   amount: number;
   method: WithdrawalMethod;
-  accountRef: string;
+  accountRefMasked: string;
   status: WithdrawalStatus;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -152,7 +153,7 @@ export interface ChatThreadsPage {
   nextCursor: string | null;
 }
 
-export interface PiTalkEvent {
+export interface ChavodaEvent {
   id: string;
   title: string;
   description: string;
@@ -355,12 +356,19 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15_000);
     try {
-      return await fetch(`${baseUrl}${path}`, {
+      const requestUrl = `${baseUrl}${path}`;
+      const appCheckHeaders = await getAppCheckHeaders(
+        firebaseAppCheck,
+        baseUrl,
+        requestUrl
+      );
+      return await fetch(requestUrl, {
         ...options,
         signal: controller.signal,
         headers: {
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
+          ...appCheckHeaders,
           ...(options.headers ?? {}),
         },
       });
@@ -632,17 +640,17 @@ export async function sendChatMessage(threadId: string, text: string): Promise<C
   return apiFetch<ChatMessage>(`/api/chat/threads/${encodeURIComponent(threadId)}/messages`, { method: "POST", body: JSON.stringify({ text }) });
 }
 
-export async function getEvents(): Promise<PiTalkEvent[]> {
-  const events = await apiFetch<PiTalkEvent[]>("/api/events", { method: "GET" });
+export async function getEvents(): Promise<ChavodaEvent[]> {
+  const events = await apiFetch<ChavodaEvent[]>("/api/events", { method: "GET" });
   return Array.isArray(events) ? events : [];
 }
 
-export async function getEvent(id: string): Promise<PiTalkEvent> {
-  return apiFetch<PiTalkEvent>(`/api/events/${encodeURIComponent(id)}`, { method: "GET" });
+export async function getEvent(id: string): Promise<ChavodaEvent> {
+  return apiFetch<ChavodaEvent>(`/api/events/${encodeURIComponent(id)}`, { method: "GET" });
 }
 
-export async function createEvent(input: CreateEventInput): Promise<PiTalkEvent> {
-  return apiFetch<PiTalkEvent>("/api/events", {
+export async function createEvent(input: CreateEventInput): Promise<ChavodaEvent> {
+  return apiFetch<ChavodaEvent>("/api/events", {
     method: "POST",
     body: JSON.stringify(input),
   });

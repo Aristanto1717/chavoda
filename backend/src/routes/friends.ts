@@ -157,7 +157,7 @@ router.get("/", requireAuth, async (req, res: Response) => {
         : null;
       return {
         uid: document.id,
-        displayName: typeof data.displayName === "string" && data.displayName.trim() ? data.displayName.trim() : "PiTalk User",
+        displayName: typeof data.displayName === "string" && data.displayName.trim() ? data.displayName.trim() : "Chavoda User",
         photoURL: typeof data.photoURL === "string" ? data.photoURL : "",
         gender: data.gender === "male" || data.gender === "female" || data.gender === "other" ? data.gender : null,
         age: birthYear === null ? null : currentYear - birthYear,

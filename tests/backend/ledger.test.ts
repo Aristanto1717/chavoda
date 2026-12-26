@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   wallets: new Map<string, Record<string, unknown>>(),
   ledger: new Map<string, Record<string, unknown>>(),
+  rewardAccounts: new Map<string, Record<string, unknown>>(),
   users: new Map<string, Record<string, unknown>>()
 }));
 
@@ -20,6 +21,7 @@ vi.mock("../../backend/src/lib/firebaseAdmin.js", () => {
             let data: Record<string, unknown> | undefined;
             if (collectionName === "users") data = state.users.get(id);
             if (collectionName === "wallets") data = state.wallets.get(id);
+            if (collectionName === "reward_accounts") data = state.rewardAccounts.get(id);
             return { exists: Boolean(data), data: () => data };
           }
         };
@@ -37,6 +39,10 @@ vi.mock("../../backend/src/lib/firebaseAdmin.js", () => {
             const data = state.wallets.get(id);
             return { exists: Boolean(data), data: () => data };
           }
+          if (ref.path.startsWith("reward_accounts/")) {
+            const data = state.rewardAccounts.get(id);
+            return { exists: Boolean(data), data: () => data };
+          }
           if (ref.path.startsWith("users/")) {
             const data = state.users.get(id);
             return { exists: Boolean(data), data: () => data };
@@ -48,11 +54,17 @@ vi.mock("../../backend/src/lib/firebaseAdmin.js", () => {
           if (ref.path.startsWith("wallets/")) {
             state.wallets.set(id, { ...(state.wallets.get(id) ?? {}), ...data });
           }
+          if (ref.path.startsWith("reward_accounts/")) {
+            state.rewardAccounts.set(id, { ...(state.rewardAccounts.get(id) ?? {}), ...data });
+          }
         },
         set: (ref: { path: string }, data: Record<string, unknown>) => {
           const [, id] = ref.path.split("/");
           if (ref.path.startsWith("ledger/")) {
             state.ledger.set(id, data);
+          }
+          if (ref.path.startsWith("reward_accounts/")) {
+            state.rewardAccounts.set(id, data);
           }
         }
       };
@@ -88,6 +100,7 @@ import walletRouter from "../../backend/src/routes/wallet.js";
 beforeEach(() => {
   state.wallets.clear();
   state.ledger.clear();
+  state.rewardAccounts.clear();
   state.users.clear();
   state.users.set("admin-1", { role: "admin" });
   state.users.set("user-1", { role: "user" });
@@ -97,9 +110,40 @@ beforeEach(() => {
     piAsset: "0.000000",
     withdrawableReward: 0
   });
+  state.rewardAccounts.set("test-user", {
+    uid: "test-user",
+    asset: "PI",
+    minimumWithdrawal: 1,
+    status: "active"
+  });
 });
 
 describe("ledger service", () => {
+  it("keeps reward credit and debit consistent with the wallet-only balance", async () => {
+    await applyLedgerEntry({
+      userId: "test-user",
+      type: "reward",
+      direction: "credit",
+      amount: 25,
+      idempotencyKey: "reward-credit-001"
+    });
+
+    expect(state.wallets.get("test-user")?.withdrawableReward).toBe(25);
+    expect(state.rewardAccounts.get("test-user")).not.toHaveProperty("rewardAvailable");
+    expect(state.rewardAccounts.get("test-user")).not.toHaveProperty("availableReward");
+
+    await applyLedgerEntry({
+      userId: "test-user",
+      type: "reward",
+      direction: "debit",
+      amount: 10,
+      idempotencyKey: "reward-debit-001"
+    });
+
+    expect(state.wallets.get("test-user")?.withdrawableReward).toBe(15);
+    expect(state.rewardAccounts.get("test-user")).not.toHaveProperty("withdrawnReward");
+  });
+
   it("credits gift_credit 100 and creates ledger entry", async () => {
     await applyLedgerEntry({
       userId: "test-user",

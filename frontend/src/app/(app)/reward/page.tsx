@@ -3,7 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Banknote, Send } from "lucide-react";
 import { useAppServices } from "@/components/layout/AppShell";
-import { PageTitle } from "@/components/ui/PiTalkUI";
+import { PageTitle } from "@/components/ui/ChavodaUI";
 import { formatNumber } from "@/components/ui/format";
 import {
   ApiError,
@@ -82,7 +82,7 @@ export default function RewardPage() {
 
   return (
     <>
-      <PageTitle eyebrow="REWARD PITALK" title="Penarikan Reward" subtitle="Ajukan penarikan saldo reward terpisah." />
+      <PageTitle eyebrow="REWARD CHAVODA" title="Penarikan Reward" subtitle="Ajukan penarikan saldo reward terpisah." />
       <div className="withdrawal-balance-card">
         <span className="withdrawal-balance-icon"><Banknote size={20} /></span>
         <small>WITHDRAWABLE REWARD</small>

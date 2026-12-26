@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Crown, Star } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { getLeaderboard, getMyLeaderboardRank, type LeaderboardEntry, type LeaderboardPeriod } from "@/lib/api";
-import { PageTitle } from "@/components/ui/PiTalkUI";
+import { PageTitle } from "@/components/ui/ChavodaUI";
 import LoadingSkeleton from "@/components/ui/LoadingSkeleton";
 import EmptyState from "@/components/ui/EmptyState";
 import ErrorState from "@/components/ui/ErrorState";
@@ -46,7 +46,7 @@ export default function LeaderboardPage() {
 
   return (
     <>
-      <PageTitle eyebrow="KOMUNITAS PITALK" title="Leaderboard" subtitle="Kenali suara yang aktif di komunitas." />
+      <PageTitle eyebrow="KOMUNITAS CHAVODA" title="Leaderboard" subtitle="Kenali suara yang aktif di komunitas." />
       <div className="leaderboard-tabs">{tabs.map((tab) => <button key={tab.period} className={period === tab.period ? "selected" : ""} onClick={() => { setLoading(true); setError(null); setPeriod(tab.period); }}>{tab.label}</button>)}</div>
 
       {loading ? <><LoadingSkeleton variant="card" count={1} /><LoadingSkeleton count={5} /></> : error ? (

@@ -27,7 +27,7 @@ body {
 button, input { font: inherit; }
 button { cursor: pointer; }
 
-.pitalk-app {
+.chavoda-app {
   min-height: 100dvh;
   padding: 0;
   background:
@@ -447,7 +447,7 @@ button, a, input, textarea, select { transition: border-color 150ms ease, backgr
 .empty-state-action { margin-top: 6px; }
 
 @media (min-width: 700px) {
-  .pitalk-app { padding: 24px 18px; }
+  .chavoda-app { padding: 24px 18px; }
   .app-shell { min-height: min(900px, calc(100dvh - 48px)); border: 1px solid #ffffff; border-radius: 30px; box-shadow: 0 24px 80px #43276f23; }
   .bottom-nav { bottom: 24px; border-radius: 0 0 30px 30px; }
 }

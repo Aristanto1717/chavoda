@@ -1,4 +1,4 @@
-Ini adalah proyek [Next.js](https://nextjs.org) yang dibuat menggunakan [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+Chavoda — Chat Voice Dating adalah frontend Next.js 16 App Router untuk aplikasi Chavoda.
 
 ## Memulai
 
@@ -16,7 +16,7 @@ bun dev
 
 Buka [http://localhost:3000](http://localhost:3000) menggunakan browser untuk melihat hasilnya.
 
-Anda dapat mulai mengubah halaman dengan menyunting `app/page.tsx`. Perubahan pada berkas tersebut akan diperbarui secara otomatis.
+Edit halaman aplikasi melalui `src/app/`. Perubahan kode akan diperbarui secara otomatis pada development server.
 
 Proyek ini menggunakan [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) untuk mengoptimalkan dan memuat [Geist](https://vercel.com/font), yaitu keluarga font baru milik Vercel.
 
@@ -29,8 +29,8 @@ Untuk mempelajari Next.js lebih lanjut, lihat sumber daya berikut:
 
 Anda juga dapat melihat [repositori GitHub Next.js](https://github.com/vercel/next.js). Masukan dan kontribusi dari komunitas sangat diterima.
 
-## Deploy ke Vercel
+## Deployment
 
-Cara termudah untuk melakukan deployment aplikasi Next.js adalah menggunakan [Platform Vercel](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) milik pembuat Next.js.
+Panduan deployment yang saat ini digunakan tersedia di [docs/deploy-production.md](../docs/deploy-production.md). Deployment lama yang memakai Vercel tetap didokumentasikan pada panduan lain.
 
 Lihat [dokumentasi deployment Next.js](https://nextjs.org/docs/app/building-your-application/deploying) untuk detail lebih lanjut.

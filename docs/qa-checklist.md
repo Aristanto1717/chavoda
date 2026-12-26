@@ -1,4 +1,4 @@
-# PiTalk Staging/Live Manual QA Checklist
+# Chavoda Staging/Live Manual QA Checklist
 
 Use two test accounts, one admin account, and the staging Firebase project. Do not use production financial funds or real payout methods.
 

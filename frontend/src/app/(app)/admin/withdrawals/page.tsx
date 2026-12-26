@@ -11,7 +11,7 @@ import {
   type WithdrawalRequest,
 } from "@/lib/api";
 import { useAppServices } from "@/components/layout/AppShell";
-import { PageTitle } from "@/components/ui/PiTalkUI";
+import { PageTitle } from "@/components/ui/ChavodaUI";
 import { formatNumber } from "@/components/ui/format";
 
 export default function AdminWithdrawalsPage() {
@@ -64,13 +64,13 @@ export default function AdminWithdrawalsPage() {
 
   return (
     <>
-      <PageTitle eyebrow="ADMIN PITALK" title="Penarikan Reward" subtitle="Review permintaan penarikan pending." />
+      <PageTitle eyebrow="ADMIN CHAVODA" title="Penarikan Reward" subtitle="Review permintaan penarikan pending." />
       <section className="withdrawal-admin-list">
         {items.length === 0 ? (
           <div className="empty-state"><strong>Tidak ada permintaan pending</strong></div>
         ) : items.map((item) => (
           <article className="withdrawal-admin-row" key={item.id}>
-            <span><strong>{formatNumber(item.amount)} PI</strong><small>{item.method === "pi_wallet" ? "Pi Wallet" : "Bank Transfer"} · {item.accountRef}</small></span>
+            <span><strong>{formatNumber(item.amount)} PI</strong><small>{item.method === "pi_wallet" ? "Pi Wallet" : "Bank Transfer"} · {item.accountRefMasked}</small></span>
             <span className="withdrawal-admin-actions">
               <button type="button" onClick={() => void handleApprove(item.id)} aria-label="Setujui"><Check size={16} /></button>
               <button type="button" onClick={() => void handleReject(item.id)} aria-label="Tolak"><X size={16} /></button>

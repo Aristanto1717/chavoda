@@ -1,7 +1,7 @@
 export type AccountRole = "user" | "moderator" | "admin";
 export type AccountStatus = "active" | "suspended" | "disabled";
 
-export interface PiTalkUser {
+export interface ChavodaUser {
   uid: string;
   authProvider: "google";
   email: string;
@@ -18,16 +18,14 @@ export interface InternalWallet {
   walletType: "internal";
   currency: "PI_CREDIT";
   giftCreditBalance: number;
-  rewardPending: number;
-  rewardAvailable: number;
-  rewardWithdrawn: number;
+  giftCredit: number;
+  piAsset: string;
+  withdrawableReward: number;
 }
 
 export interface RewardAccount {
   uid: string;
   asset: "PI";
-  pendingReward: number;
-  availableReward: number;
-  withdrawnReward: number;
   minimumWithdrawal: number;
+  status: "active";
 }

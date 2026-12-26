@@ -16,7 +16,7 @@ vi.mock("../../backend/src/lib/firebaseAdmin.js", () => ({
   FieldValue: { serverTimestamp: () => "SERVER_TIMESTAMP" }
 }));
 
-import { createRateLimiter } from "../../backend/src/middleware/rateLimit.js";
+import { createRateLimiter, type RateLimitStore } from "../../backend/src/middleware/rateLimit.js";
 import { writeAuditLog } from "../../backend/src/services/auditService.js";
 import { verifyAppCheck } from "../../backend/src/middleware/appCheck.js";
 
@@ -49,6 +49,27 @@ describe("backend hardening", () => {
     const limited = await request(app).get("/test");
     expect(limited.status).toBe(429);
     expect(limited.body.error).toBe("Too many requests");
+  });
+
+  it("allows a rate-limit store implementation to be injected", async () => {
+    const store: RateLimitStore = {
+      consume: vi.fn(async (_key: string, _limit: number, _windowMs: number) => ({
+        allowed: false,
+        count: 3,
+        resetAt: Date.now() + 30_000
+      }))
+    };
+    const app = express();
+    app.use(createRateLimiter(2, 60_000, () => "shared-user", store));
+    app.get("/test", (_req, res) => res.json({ ok: true }));
+
+    const response = await request(app).get("/test");
+    expect(response.status).toBe(429);
+    expect(store.consume).toHaveBeenCalledWith(
+      "GET:/test:shared-user",
+      2,
+      60_000
+    );
   });
 
   it("returns 400 for invalid strict body", async () => {

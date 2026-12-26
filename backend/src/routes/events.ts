@@ -145,7 +145,7 @@ router.get("/:id/participants", requireAuth, async (req, res: Response) => {
       const data = profile.exists ? profile.data() as FirebaseFirestore.DocumentData : {};
       return {
         uid: document.id,
-        displayName: typeof data.displayName === "string" && data.displayName.trim() ? data.displayName.trim() : "PiTalk User",
+        displayName: typeof data.displayName === "string" && data.displayName.trim() ? data.displayName.trim() : "Chavoda User",
         photoURL: typeof data.photoURL === "string" ? data.photoURL : ""
       };
     }));

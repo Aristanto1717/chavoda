@@ -26,6 +26,29 @@ function sendServiceError(error: unknown, res: Response, fallback: string) {
   res.status(status >= 400 && status <= 599 ? status : 500).json({ error: message });
 }
 
+function maskLegacyAccountRef(value: string): string {
+  const accountRef = value.trim();
+  return accountRef.length <= 8 ? "****" : `${accountRef.slice(0, 4)}****${accountRef.slice(-4)}`;
+}
+
+function withdrawalResponse(id: string, data: FirebaseFirestore.DocumentData) {
+  return {
+    id,
+    userId: data.userId,
+    amount: data.amount,
+    method: data.method,
+    accountRefMasked: typeof data.accountRefMasked === "string"
+      ? data.accountRefMasked
+      : typeof data.accountRef === "string"
+        ? maskLegacyAccountRef(data.accountRef)
+        : "****",
+    status: data.status,
+    createdAt: data.createdAt ?? null,
+    updatedAt: data.updatedAt ?? null,
+    reason: data.reason ?? null
+  };
+}
+
 router.post("/withdraw", requireAuth, verifyAppCheck, financialRateLimit, async (req, res: Response) => {
   const parsed = withdrawalSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -64,7 +87,7 @@ router.get("/withdrawals/me", requireAuth, async (req, res: Response) => {
       .orderBy("createdAt", "desc")
       .limit(20)
       .get();
-    res.json(snapshot.docs.map((document) => ({ id: document.id, ...document.data() })));
+    res.json(snapshot.docs.map((document) => withdrawalResponse(document.id, document.data())));
   } catch {
     res.status(500).json({ error: "Unable to retrieve withdrawal requests." });
   }
@@ -84,7 +107,7 @@ router.get("/withdrawals", requireAdmin, async (req, res: Response) => {
     }
 
     const snapshot = await query.get();
-    res.json(snapshot.docs.map((document) => ({ id: document.id, ...document.data() })));
+    res.json(snapshot.docs.map((document) => withdrawalResponse(document.id, document.data())));
   } catch {
     res.status(500).json({ error: "Unable to retrieve withdrawal requests." });
   }

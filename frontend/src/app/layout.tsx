@@ -4,9 +4,9 @@ import { AuthProvider } from "@/context/AuthContext";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "PiTalk | Voice, Gift, dan Komunitas",
-  description: "Platform voice chat sosial PiTalk untuk ngobrol, kirim gift, reward, dan event komunitas.",
-  applicationName: "PiTalk",
+  title: "Chavoda | Chat Voice Dating",
+  description: "Chavoda — Chat Voice Dating. Ngobrol, bertemu teman baru, dan bergabung dalam komunitas suara.",
+  applicationName: "Chavoda",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

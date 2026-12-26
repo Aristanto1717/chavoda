@@ -1,4 +1,4 @@
-# PiTalk Service Adapters
+# Chavoda Service Adapters
 
 The adapter layer is in `backend/src/services/adapters/`. Adapters provide stable interfaces while implementations remain disabled or stubbed until production credentials and product flows are approved.
 

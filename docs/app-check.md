@@ -5,7 +5,7 @@ App Check is optional and disabled by enforcement until every supported client i
 ## reCAPTCHA v3 site key
 
 1. Open Google reCAPTCHA Admin Console.
-2. Register a reCAPTCHA v3 site for the PiTalk production domain.
+2. Register a reCAPTCHA v3 site for the Chavoda production domain.
 3. Add `localhost` only for development testing.
 4. Copy the public site key into `NEXT_PUBLIC_RECAPTCHA_SITE_KEY`.
 

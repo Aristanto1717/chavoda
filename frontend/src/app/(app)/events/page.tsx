@@ -2,8 +2,8 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { PageTitle } from "@/components/ui/PiTalkUI";
-import { createEvent, getEvents, getMyProfile, type PiTalkEvent } from "@/lib/api";
+import { PageTitle } from "@/components/ui/ChavodaUI";
+import { createEvent, getEvents, getMyProfile, type ChavodaEvent } from "@/lib/api";
 import LoadingSkeleton from "@/components/ui/LoadingSkeleton";
 import EmptyState from "@/components/ui/EmptyState";
 import ErrorState from "@/components/ui/ErrorState";
@@ -15,7 +15,7 @@ function formatEventDate(value: string | unknown): string {
 }
 
 export default function EventsPage() {
-  const [events, setEvents] = useState<PiTalkEvent[]>([]);
+  const [events, setEvents] = useState<ChavodaEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -73,7 +73,7 @@ export default function EventsPage() {
 
   return (
     <>
-      <PageTitle eyebrow="KOMUNITAS PITALK" title="Event" subtitle="Ikuti acara dan aktivitas komunitas." />
+      <PageTitle eyebrow="KOMUNITAS CHAVODA" title="Event" subtitle="Ikuti acara dan aktivitas komunitas." />
       {isAdmin && <button type="button" className="primary-button" onClick={() => setCreateOpen(true)}>Buat Event</button>}
       {createOpen && (
         <div className="room-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setCreateOpen(false); }}>

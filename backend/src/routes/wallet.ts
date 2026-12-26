@@ -33,9 +33,7 @@ router.get("/me", requireAuth, async (req, res: Response) => {
           : "0",
       withdrawableReward: typeof wallet.withdrawableReward === "number"
         ? wallet.withdrawableReward
-        : typeof wallet.rewardAvailable === "number"
-          ? wallet.rewardAvailable
-          : 0,
+        : 0,
       updatedAt: wallet.updatedAt ?? null
     });
   } catch (error) {

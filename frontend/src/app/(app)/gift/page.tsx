@@ -4,7 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Send, Trophy } from "lucide-react";
 import { ApiError, getFriends, getGiftCatalog, type ApiWallet, sendGift, type FriendProfile, type GiftCatalogItem, type GiftId } from "@/lib/api";
 import { useAppServices } from "@/components/layout/AppShell";
-import { PageTitle, SampleNote, SectionHeading } from "@/components/ui/PiTalkUI";
+import { PageTitle, SampleNote, SectionHeading } from "@/components/ui/ChavodaUI";
 import { formatNumber } from "@/components/ui/format";
 
 const giftPresentation: Record<GiftId, { emoji: string; color: string }> = {

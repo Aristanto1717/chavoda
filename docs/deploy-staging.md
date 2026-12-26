@@ -1,4 +1,4 @@
-# PiTalk Staging Deployment
+# Chavoda Staging Deployment
 
 This guide prepares a staging deployment only. It does not deploy or enable production App Check, Pi, or LiveKit.
 

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Plus, Search, Users } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useAppServices } from "@/components/layout/AppShell";
-import { PageTitle } from "@/components/ui/PiTalkUI";
+import { PageTitle } from "@/components/ui/ChavodaUI";
 import { createChatThread, createRoom, discoverUsers, getVoiceCategories, joinRoom, listRooms, sendFriendRequest, type DiscoverUser, type VoiceCategory, type VoiceRoom } from "@/lib/api";
 
 

@@ -1,4 +1,4 @@
-# Deploy PiTalk Backend to Render
+# Deploy Chavoda Backend to Render
 
 This guide deploys the backend only. It does not configure Firebase Storage. Render free web services can sleep after inactivity and cold-start on the next request; confirm current plan terms and account eligibility in Render before relying on free resources. Free-tier signup and billing requirements may vary, so do not assume card-free availability for every account.
 
@@ -13,7 +13,7 @@ This guide deploys the backend only. It does not configure Firebase Storage. Ren
 ## Create the Render service
 
 1. In Render Dashboard choose **New > Web Service**.
-2. Connect the PiTalk GitHub repository.
+2. Connect the Chavoda GitHub repository.
 3. Choose the repository branch intended for staging.
 4. Configure the service:
 
@@ -68,7 +68,7 @@ Invoke-RestMethod https://<service-name>.onrender.com/ready
 Expected responses:
 
 ```json
-{"status":"ok","service":"pitalk"}
+{"status":"ok","service":"chavoda"}
 {"ready":true}
 ```
 

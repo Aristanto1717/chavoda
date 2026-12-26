@@ -53,7 +53,7 @@ router.get("/threads", requireAuth, async (req, res: Response) => {
         ...thread,
         otherUserName: typeof profileData?.displayName === "string" && profileData.displayName.trim()
           ? profileData.displayName.trim()
-          : "PiTalk User",
+          : "Chavoda User",
         otherUserPhotoURL: typeof profileData?.photoURL === "string" ? profileData.photoURL : ""
       };
     }));

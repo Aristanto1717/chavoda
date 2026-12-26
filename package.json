@@ -1,5 +1,5 @@
 {
-  "name": "pitalk",
+  "name": "chavoda",
   "private": true,
   "version": "0.1.0",
   "scripts": {
@@ -20,6 +20,8 @@
     "backup:firestore": "node scripts/backup-firestore.mjs",
     "test:livekit": "vitest run tests/backend/livekit.test.ts",
     "test:pi": "vitest run tests/backend/pi.test.ts",
+    "test:app-check": "vitest run tests/frontend/appCheck.test.ts",
+    "migrate:financial-balances": "node scripts/migrate-financial-balances.mjs",
     "test:chat": "vitest run tests/backend/chat.test.ts",
     "test:events": "vitest run tests/backend/events.test.ts",
     "seed:events": "node scripts/seed-events.mjs",

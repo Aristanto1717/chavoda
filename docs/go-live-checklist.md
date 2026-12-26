@@ -1,4 +1,4 @@
-# PiTalk Go-Live Checklist
+# Chavoda Go-Live Checklist
 
 Complete every item and attach evidence before live traffic. Do not mark an item complete without a link, URL, or command output.
 

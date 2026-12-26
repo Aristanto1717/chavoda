@@ -1,4 +1,4 @@
-# PiTalk workspace instructions
+# Chavoda workspace instructions
 
 - Keep identity UID as the primary key; never use a Pi username as Firebase UID.
 - Keep gift credits, Pi assets, and withdrawable rewards as separate financial records.

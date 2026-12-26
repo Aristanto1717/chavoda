@@ -80,7 +80,7 @@ router.post("/rooms", requireAuth, async (req, res: Response) => {
     const userSnapshot = await db.collection("users").doc(authedReq.user.uid).get();
     const hostName = typeof userSnapshot.data()?.displayName === "string"
       ? userSnapshot.data()?.displayName as string
-      : "PiTalk User";
+      : "Chavoda User";
     const reference = db.collection("voice_rooms").doc();
     const now = FieldValue.serverTimestamp();
     const room = {

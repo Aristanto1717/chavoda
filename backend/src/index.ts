@@ -53,7 +53,7 @@ async function requireAuth(req: Request, res: Response, next: NextFunction) {
   }
 }
 
-app.get("/health", (_req, res) => res.json({ status: "ok", service: "pitalk" }));
+app.get("/health", (_req, res) => res.json({ status: "ok", service: "chavoda" }));
 
 app.get("/metrics", requireAdmin, async (_req, res: Response) => {
   try {
@@ -102,8 +102,8 @@ app.post("/api/auth/google", requireAuth, async (req, res) => {
         uid,
         authProvider: "google",
         email: claims.email ?? "",
-        displayName: parsed.data.displayName ?? claims.displayName ?? "PiTalk User",
-        username: `pitalk_${uid.slice(0, 8)}`,
+        displayName: parsed.data.displayName ?? claims.displayName ?? "Chavoda User",
+        username: `chavoda_${uid.slice(0, 8)}`,
         photoURL: parsed.data.photoURL ?? claims.photoURL ?? "",
         bio: "",
         country: "",
@@ -125,9 +125,9 @@ app.post("/api/auth/google", requireAuth, async (req, res) => {
         walletType: "internal",
         currency: "PI_CREDIT",
         giftCreditBalance: 0,
-        rewardPending: 0,
-        rewardAvailable: 0,
-        rewardWithdrawn: 0,
+        giftCredit: 0,
+        piAsset: "0.000000",
+        withdrawableReward: 0,
         status: "active",
         createdAt: now,
         updatedAt: now
@@ -138,9 +138,6 @@ app.post("/api/auth/google", requireAuth, async (req, res) => {
       tx.set(rewardRef, {
         uid,
         asset: "PI",
-        pendingReward: 0,
-        availableReward: 0,
-        withdrawnReward: 0,
         minimumWithdrawal: 1,
         status: "active",
         updatedAt: now
@@ -191,7 +188,7 @@ app.get("/api/users/search", requireAuth, async (req, res) => {
         uid: profile.uid,
         displayName: typeof profile.displayName === "string" && profile.displayName.trim()
           ? profile.displayName.trim()
-          : "PiTalk User",
+          : "Chavoda User",
         photoURL: typeof profile.photoURL === "string" ? profile.photoURL : ""
       }));
     res.json(matches);
@@ -202,17 +199,15 @@ app.get("/api/users/search", requireAuth, async (req, res) => {
 
 app.get("/api/users/me", requireAuth, async (_req, res) => {
   const uid = res.locals.auth.uid as string;
-  const [userSnap, walletSnap, rewardSnap] = await Promise.all([
+  const [userSnap, walletSnap] = await Promise.all([
     db.collection("users").doc(uid).get(),
-    db.collection("wallets").doc(uid).get(),
-    db.collection("reward_accounts").doc(uid).get()
+    db.collection("wallets").doc(uid).get()
   ]);
 
   if (!userSnap.exists) return res.status(404).json({ error: "Profile not initialized" });
   res.json({
     user: userSnap.data(),
-    wallet: walletSnap.exists ? walletSnap.data() : null,
-    reward: rewardSnap.exists ? rewardSnap.data() : null
+    wallet: walletSnap.exists ? walletSnap.data() : null
   });
 });
 
@@ -263,4 +258,4 @@ app.use((error: unknown, req: Request, res: Response, _next: NextFunction) => {
 });
 
 const port = Number(process.env.PORT ?? 8080);
-app.listen(port, "0.0.0.0", () => console.log(`PiTalk API listening on port ${port}`));
+app.listen(port, "0.0.0.0", () => console.log(`Chavoda API listening on port ${port}`));

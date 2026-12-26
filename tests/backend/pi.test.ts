@@ -5,7 +5,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   ledger: new Map<string, Record<string, unknown>>(),
   audits: new Map<string, Record<string, unknown>>(),
-  piEnabled: false
+  payments: new Map<string, Record<string, unknown>>(),
+  piEnabled: false,
+  verifyResult: { status: "completed", amount: "1.000000" }
 }));
 
 vi.mock("../../backend/src/services/adapters/index.js", () => ({
@@ -23,22 +25,36 @@ vi.mock("../../backend/src/services/adapters/index.js", () => ({
         qrCodeUrl: "https://sandbox.mine.pi/qr/pi-pay-mock",
         instruction: "Selesaikan pembayaran di aplikasi Pi."
       })),
-      verifyPayment: vi.fn(async (paymentId: string) => ({
-        paymentId,
-        status: "completed",
-        amount: "1.000000",
-        stub: false
-      }))
+      verifyPayment: vi.fn(async (paymentId: string) => ({ paymentId, ...state.verifyResult, stub: false }))
     }
   }
 }));
 
 vi.mock("../../backend/src/lib/firebaseAdmin.js", () => ({
   db: {
-    collection: () => ({
-      doc: () => ({
-        set: async (data: Record<string, unknown>) => { state.audits.set(`audit-${Math.random()}`, data); }
+    collection: (collectionName: string) => ({
+      doc: (id = `audit-${Math.random()}`) => ({
+        id,
+        get: async () => {
+          const value = collectionName === "pi_payments" ? state.payments.get(id) : undefined;
+          return { exists: value !== undefined, data: () => value };
+        },
+        set: async (data: Record<string, unknown>) => {
+          if (collectionName === "pi_payments") state.payments.set(id, data);
+          else state.audits.set(id, data);
+        },
+        update: async (data: Record<string, unknown>) => {
+          const value = collectionName === "pi_payments" ? state.payments.get(id) : undefined;
+          if (collectionName === "pi_payments" && value) state.payments.set(id, { ...value, ...data });
+        }
       })
+    }),
+    runTransaction: async (callback: (transaction: {
+      get: (reference: { get: () => Promise<unknown> }) => Promise<unknown>;
+      set: (reference: { set: (data: Record<string, unknown>) => Promise<void> }, data: Record<string, unknown>) => void;
+    }) => Promise<unknown>) => callback({
+      get: (reference) => reference.get(),
+      set: (reference, data) => { void reference.set(data); }
     })
   },
   FieldValue: { serverTimestamp: () => "SERVER_TIMESTAMP" }
@@ -48,7 +64,8 @@ vi.mock("../../backend/src/middleware/auth.js", () => ({
   requireAuth: (req: Request & { user?: unknown }, res: Response, next: NextFunction) => {
     const token = (req.header("authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
     if (!token) { res.status(401).json({ error: "Missing bearer token" }); return; }
-    (req as unknown as { user: { uid: string } }).user = { uid: "user-1" };
+    const uid = token === "other-user-token" ? "user-2" : "user-1";
+    (req as unknown as { user: { uid: string } }).user = { uid };
     next();
   }
 }));
@@ -69,7 +86,9 @@ import { createPiAdapter } from "../../backend/src/services/adapters/piAdapter.j
 beforeEach(() => {
   state.ledger.clear();
   state.audits.clear();
+  state.payments.clear();
   state.piEnabled = false;
+  state.verifyResult = { status: "completed", amount: "1.000000" };
   delete process.env.PI_API_KEY;
   delete process.env.PI_API_BASE_URL;
   delete process.env.PI_WALLET_PRIVATE_SEED;
@@ -128,28 +147,101 @@ describe("Pi staging adapter", () => {
     const app = express();
     app.use(express.json());
     app.use("/api/pi", piRouter);
+    await request(app)
+      .post("/api/pi/payment")
+      .set("Authorization", "Bearer test-token")
+      .send({ amount: "1.000000", memo: "Replay test", idempotencyKey: "pi-replay-001" });
     const first = await request(app)
       .post("/api/pi/verify")
       .set("Authorization", "Bearer test-token")
-      .send({ paymentId: "pi-pay-replay" });
+      .send({ paymentId: "pi-pay-mock" });
     const replay = await request(app)
       .post("/api/pi/verify")
       .set("Authorization", "Bearer test-token")
-      .send({ paymentId: "pi-pay-replay" });
+      .send({ paymentId: "pi-pay-mock" });
 
     expect(first.status).toBe(200);
     expect(first.body).toMatchObject({ status: "completed", ledgerCredited: true, ledgerAlreadyCredited: false });
     expect(replay.body).toMatchObject({ status: "completed", ledgerCredited: false, ledgerAlreadyCredited: true });
-    expect(state.ledger.get("pi:pi-pay-replay")).toBeDefined();
+    expect(state.ledger.get("pi:pi-pay-mock")).toBeDefined();
     expect([...state.audits.values()].some((entry) => entry.action === "pi_payment_verify")).toBe(true);
     expect([...state.audits.values()].some((entry) => entry.action === "pi_ledger_credit")).toBe(true);
   });
 
-  it("successful verify credits ledger once with pi:{paymentId}", async () => {
-    const ledgerKey = "pi:pi-pay-replay";
-    state.ledger.set(ledgerKey, { id: ledgerKey, type: "pi_asset", direction: "credit" });
-    const replay = state.ledger.has(ledgerKey);
-    expect(replay).toBe(true);
-    expect([...state.ledger.keys()].filter((key) => key === ledgerKey)).toHaveLength(1);
+  it("stores payment ownership and request data when creating a payment", async () => {
+    state.piEnabled = true;
+    const app = express();
+    app.use(express.json());
+    app.use("/api/pi", piRouter);
+    const response = await request(app)
+      .post("/api/pi/payment")
+      .set("Authorization", "Bearer test-token")
+      .send({ amount: "1.000000", memo: "Owned payment", idempotencyKey: "pi-owned-001" });
+
+    expect(response.status).toBe(200);
+    expect(state.payments.get("pi-pay-mock")).toMatchObject({
+      paymentId: "pi-pay-mock",
+      uid: "user-1",
+      amount: "1.000000",
+      memo: "Owned payment",
+      idempotencyKey: "pi-owned-001",
+      status: "pending",
+      createdAt: "SERVER_TIMESTAMP",
+      updatedAt: "SERVER_TIMESTAMP"
+    });
+  });
+
+  it("rejects verifying a payment owned by another user without crediting", async () => {
+    state.piEnabled = true;
+    const app = express();
+    app.use(express.json());
+    app.use("/api/pi", piRouter);
+    await request(app)
+      .post("/api/pi/payment")
+      .set("Authorization", "Bearer test-token")
+      .send({ amount: "1.000000", memo: "Owner only", idempotencyKey: "pi-owner-001" });
+
+    const response = await request(app)
+      .post("/api/pi/verify")
+      .set("Authorization", "Bearer other-user-token")
+      .send({ paymentId: "pi-pay-mock" });
+
+    expect(response.status).toBe(403);
+    expect(state.ledger.size).toBe(0);
+  });
+
+  it("returns 404 when the payment record does not exist", async () => {
+    state.piEnabled = true;
+    const app = express();
+    app.use(express.json());
+    app.use("/api/pi", piRouter);
+    const response = await request(app)
+      .post("/api/pi/verify")
+      .set("Authorization", "Bearer test-token")
+      .send({ paymentId: "missing-payment" });
+
+    expect(response.status).toBe(404);
+    expect(state.ledger.size).toBe(0);
+  });
+
+  it("rejects a verified amount that differs from the requested amount", async () => {
+    state.piEnabled = true;
+    state.verifyResult = { status: "completed", amount: "2.000000" };
+    const app = express();
+    app.use(express.json());
+    app.use("/api/pi", piRouter);
+    await request(app)
+      .post("/api/pi/payment")
+      .set("Authorization", "Bearer test-token")
+      .send({ amount: "1.000000", memo: "Amount check", idempotencyKey: "pi-amount-001" });
+
+    const response = await request(app)
+      .post("/api/pi/verify")
+      .set("Authorization", "Bearer test-token")
+      .send({ paymentId: "pi-pay-mock" });
+
+    expect(response.status).toBe(409);
+    expect(state.payments.get("pi-pay-mock")?.status).toBe("failed");
+    expect(state.ledger.size).toBe(0);
   });
 });

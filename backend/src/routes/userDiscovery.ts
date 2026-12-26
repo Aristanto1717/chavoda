@@ -73,7 +73,7 @@ router.get("/discover", requireAuth, async (req, res: Response) => {
 
       const displayName = typeof data.displayName === "string" && data.displayName.trim()
         ? data.displayName.trim()
-        : "PiTalk User";
+        : "Chavoda User";
       const username = typeof data.username === "string" ? data.username : "";
       if (searchTerm && ![displayName, username, document.id].some((value) => value.toLocaleLowerCase("id-ID").includes(searchTerm))) continue;
 

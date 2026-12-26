@@ -1,4 +1,4 @@
-# PiTalk Phase 1 ledger tests
+# Chavoda Phase 1 ledger tests
 
 ## Verify live ledger without clipboard scripts
 

@@ -1,4 +1,4 @@
-# Audit Fitur PiTalk
+# Audit Fitur Chavoda
 
 Tanggal audit: 2026-12-19  
 Ruang lingkup: inspeksi source `frontend/src`, `backend/src`, konfigurasi Firestore, dan dokumentasi. Tidak ada perubahan kode aplikasi, Firebase rules, adapter, atau konfigurasi pada audit ini. Tidak ada deploy maupun pengujian staging.

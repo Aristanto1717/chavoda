@@ -101,12 +101,12 @@ export default function AppShell({ children }: { children: ReactNode }) {
       unreadNotifications,
       refreshUnreadNotifications,
     }}>
-      <main className="pitalk-app">
+      <main className="chavoda-app">
         <div className="app-shell">
           <header className="app-header">
-            <Link href="/dashboard" className="brand-lockup" aria-label="PiTalk Beranda">
+            <Link href="/dashboard" className="brand-lockup" aria-label="Chavoda Beranda">
               <span className="brand-mark"><Mic2 size={20} strokeWidth={2.5} /></span>
-              <span><strong>PITALK</strong><small>Voice · Friends · Fun</small></span>
+              <span><strong>CHAVODA</strong><small>Chat Voice Dating</small></span>
             </Link>
             <div className="header-actions">
               <Link href="/notifications" className="icon-button" aria-label="Notifikasi">

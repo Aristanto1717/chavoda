@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { useAppServices } from "@/components/layout/AppShell";
-import { QuickAction, SectionHeading } from "@/components/ui/PiTalkUI";
+import { QuickAction, SectionHeading } from "@/components/ui/ChavodaUI";
 import { formatNumber, formatPi } from "@/components/ui/format";
 import { CalendarDays, Gift, Headphones, Mic2, Trophy, Wallet } from "lucide-react";
 import Link from "next/link";
@@ -48,7 +48,7 @@ export default function DashboardPage() {
     <>
       <div className="welcome-row">
         <div>
-          <span className="eyebrow">PITALK · KOMUNITAS SUARA</span>
+          <span className="eyebrow">CHAVODA · CHAT VOICE DATING</span>
           <h1>Hai, {displayName} <span className="wave">✦</span></h1>
           <p>Suaramu bisa membuat hari seseorang lebih seru.</p>
         </div>
@@ -112,7 +112,7 @@ export default function DashboardPage() {
         {chatThreads.length === 0 ? (
           <Link href="/chat" className="online-person"><span className="online-avatar online-tone-0">PT</span><small>Mulai chat</small></Link>
         ) : chatThreads.map((thread, index) => {
-          const name = thread.otherUserName ?? "Percakapan PiTalk";
+          const name = thread.otherUserName ?? "Percakapan Chavoda";
           return (
             <Link key={thread.id} href={`/chat/${thread.id}`} className="online-person">
               <span className={`online-avatar online-tone-${index % 5}`}>{name.charAt(0).toUpperCase()}<i /></span><small>{name}</small>

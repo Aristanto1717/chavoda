@@ -38,29 +38,17 @@ export async function ensureUserProfile(user: AuthUser): Promise<EnsureUserResul
     );
 
     const walletRef = db.collection("wallets").doc(user.uid);
-    const rewardRef = db.collection("rewards").doc(user.uid);
-    const [walletSnapshot, rewardSnapshot] = await Promise.all([
-      walletRef.get(),
-      rewardRef.get()
-    ]);
+    const walletSnapshot = await walletRef.get();
 
     if (!walletSnapshot.exists) {
       batch.set(walletRef, {
         userId: user.uid,
         giftCredit: 0,
-        piAsset: "0",
+        piAsset: "0.000000",
         withdrawableReward: 0,
         updatedAt: now
       });
     }
-    if (!rewardSnapshot.exists) {
-      batch.set(rewardRef, {
-        userId: user.uid,
-        balance: 0,
-        updatedAt: now
-      });
-    }
-
     await batch.commit();
     return { created: false, uid: user.uid };
   }
@@ -84,13 +72,8 @@ export async function ensureUserProfile(user: AuthUser): Promise<EnsureUserResul
   batch.set(db.collection("wallets").doc(user.uid), {
     userId: user.uid,
     giftCredit: 0,
-    piAsset: "0",
+    piAsset: "0.000000",
     withdrawableReward: 0,
-    updatedAt: now
-  });
-  batch.set(db.collection("rewards").doc(user.uid), {
-    userId: user.uid,
-    balance: 0,
     updatedAt: now
   });
   await batch.commit();

@@ -6,7 +6,8 @@ const state = vi.hoisted(() => ({
   wallets: new Map<string, Record<string, unknown>>(),
   users: new Map<string, Record<string, unknown>>(),
   ledger: new Map<string, Record<string, unknown>>(),
-  giftTransactions: new Map<string, Record<string, unknown>>()
+  giftTransactions: new Map<string, Record<string, unknown>>(),
+  failNextRewardWrite: false
 }));
 
 vi.mock("../../backend/src/lib/firebaseAdmin.js", () => {
@@ -29,6 +30,10 @@ vi.mock("../../backend/src/lib/firebaseAdmin.js", () => {
           return { exists: Boolean(value), data: () => value };
         },
         set: (reference: { path: string }, data: Record<string, unknown>) => {
+          if (state.failNextRewardWrite && reference.path.includes(":credit") && reference.path.includes("gift-reward:")) {
+            state.failNextRewardWrite = false;
+            throw new Error("Simulated reward ledger write failure");
+          }
           writes.push({ operation: "set", path: reference.path, data });
         },
         update: (reference: { path: string }, data: Record<string, unknown>) => {
@@ -94,7 +99,8 @@ beforeEach(() => {
   state.users.set("sender-1", { displayName: "Sender" });
   state.users.set("receiver-1", { displayName: "Receiver" });
   state.wallets.set("sender-1", { userId: "sender-1", giftCredit: 100 });
-  state.wallets.set("receiver-1", { userId: "receiver-1", giftCredit: 5 });
+  state.wallets.set("receiver-1", { userId: "receiver-1", giftCredit: 5, withdrawableReward: 0 });
+  state.failNextRewardWrite = false;
 });
 
 describe("POST /api/gift/send", () => {
@@ -146,11 +152,37 @@ describe("POST /api/gift/send", () => {
     });
     expect(state.wallets.get("sender-1")?.giftCredit).toBe(80);
     expect(state.wallets.get("receiver-1")?.giftCredit).toBe(25);
+    expect(state.wallets.get("receiver-1")?.withdrawableReward).toBe(2);
     expect(state.ledger.size).toBe(3);
     expect(state.ledger.get("gift-test-001:debit")?.direction).toBe("debit");
     expect(state.ledger.get("gift-test-001:credit")?.direction).toBe("credit");
     expect(state.ledger.get("gift-reward:gift-test-001:credit")?.direction).toBe("credit");
     expect(state.giftTransactions.has("gift-test-001")).toBe(true);
+  });
+
+  it("rolls back the gift and reward atomically when reward ledger write fails", async () => {
+    state.failNextRewardWrite = true;
+    const failed = await request(app)
+      .post("/api/gift/send")
+      .set("Authorization", "Bearer sender-token")
+      .send(giftRequest({ idempotencyKey: "gift-rollback-001" }));
+
+    expect(failed.status).toBe(500);
+    expect(state.wallets.get("sender-1")?.giftCredit).toBe(100);
+    expect(state.wallets.get("receiver-1")?.giftCredit).toBe(5);
+    expect(state.wallets.get("receiver-1")?.withdrawableReward).toBe(0);
+    expect(state.giftTransactions.has("gift-rollback-001")).toBe(false);
+    expect(state.ledger.has("gift-rollback-001:credit")).toBe(false);
+
+    const retry = await request(app)
+      .post("/api/gift/send")
+      .set("Authorization", "Bearer sender-token")
+      .send(giftRequest({ idempotencyKey: "gift-rollback-001" }));
+
+    expect(retry.status).toBe(200);
+    expect(state.wallets.get("sender-1")?.giftCredit).toBe(80);
+    expect(state.wallets.get("receiver-1")?.giftCredit).toBe(25);
+    expect(state.wallets.get("receiver-1")?.withdrawableReward).toBe(2);
   });
 
   it("rejects an invalid giftId with 400", async () => {

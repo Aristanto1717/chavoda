@@ -15,7 +15,7 @@ router.get("/users", requireAdmin, async (_req, res: Response) => {
       const data = document.data();
       return {
         uid: document.id,
-        displayName: typeof data.displayName === "string" ? data.displayName : "PiTalk User",
+        displayName: typeof data.displayName === "string" ? data.displayName : "Chavoda User",
         username: typeof data.username === "string" ? data.username : "",
         role: data.role === "admin" ? "admin" : "user",
         accountStatus: typeof data.accountStatus === "string" ? data.accountStatus : "active",

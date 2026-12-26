@@ -14,11 +14,11 @@ import {
   rejectWithdrawal,
   type AdminAuditLog,
   type AdminUser,
-  type PiTalkEvent,
+  type ChavodaEvent,
   type WithdrawalRequest,
 } from "@/lib/api";
 import { useAppServices } from "@/components/layout/AppShell";
-import { PageTitle } from "@/components/ui/PiTalkUI";
+import { PageTitle } from "@/components/ui/ChavodaUI";
 
 type AdminTab = "withdrawals" | "events" | "users" | "audit" | "metrics";
 
@@ -29,7 +29,7 @@ export default function AdminPage() {
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<AdminTab>("withdrawals");
   const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
-  const [events, setEvents] = useState<PiTalkEvent[]>([]);
+  const [events, setEvents] = useState<ChavodaEvent[]>([]);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
   const [metrics, setMetrics] = useState<Record<string, number | boolean>>({});
@@ -91,7 +91,7 @@ export default function AdminPage() {
 
   return (
     <>
-      <PageTitle eyebrow="ADMIN PITALK" title="Panel Admin" subtitle="Kelola operasi dan monitoring." />
+      <PageTitle eyebrow="ADMIN CHAVODA" title="Panel Admin" subtitle="Kelola operasi dan monitoring." />
       <div className="admin-tabs" role="tablist">
         {([
           ["withdrawals", "Penarikan"],

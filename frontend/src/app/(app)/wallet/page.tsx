@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Trophy, Wallet as WalletIcon } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { useAppServices } from "@/components/layout/AppShell";
-import { PageTitle, SampleNote } from "@/components/ui/PiTalkUI";
+import { PageTitle, SampleNote } from "@/components/ui/ChavodaUI";
 import { formatNumber, formatPi } from "@/components/ui/format";
 import { createPiPayment, getMyLedger, getPiStatus, verifyPiPayment, type ApiLedgerEntry } from "@/lib/api";
 import LoadingSkeleton from "@/components/ui/LoadingSkeleton";
@@ -59,7 +59,7 @@ export default function WalletPage() {
   const [retryCount, setRetryCount] = useState(0);
   const [piEnabled, setPiEnabled] = useState(false);
   const [piAmount, setPiAmount] = useState("1.000000");
-  const [piMemo, setPiMemo] = useState("PiTalk top up");
+  const [piMemo, setPiMemo] = useState("Chavoda top up");
   const [piFormOpen, setPiFormOpen] = useState(false);
   const [piStatus, setPiStatus] = useState<"loading" | "enabled" | "disabled">("loading");
   const [piPayment, setPiPayment] = useState<{
@@ -175,12 +175,12 @@ export default function WalletPage() {
 
   return (
     <>
-      <PageTitle eyebrow="DOMPET PITALK" title="Wallet" subtitle="Tiga catatan saldo dengan fungsi berbeda." />
+      <PageTitle eyebrow="DOMPET CHAVODA" title="Wallet" subtitle="Tiga catatan saldo dengan fungsi berbeda." />
       <div className="wallet-balance-card">
         <span className="wallet-balance-icon"><WalletIcon size={22} /></span>
         <small>GIFT CREDIT</small>
         <strong>{walletLoading ? "…" : formatNumber(wallet?.giftCredit)}</strong>
-        <span>Untuk mengirim gift di PiTalk</span>
+        <span>Untuk mengirim gift di Chavoda</span>
       </div>
       <div className="wallet-detail-card">
         <span className="wallet-mini-icon pi-mini">π</span>

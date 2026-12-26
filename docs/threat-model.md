@@ -1,4 +1,4 @@
-# PiTalk Threat Model
+# Chavoda Threat Model
 
 ## Sensitive assets
 

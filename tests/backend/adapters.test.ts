@@ -113,12 +113,12 @@ describe("adapter layer", () => {
     const notification = createNotificationAdapter(true);
     const result = await notification.send({
       userId: "user-1",
-      title: "PiTalk",
+      title: "Chavoda",
       body: "Tes notifikasi",
       data: { type: "test" }
     });
     expect(result.notificationId).toBeTruthy();
-    expect([...state.notifications.values()].some((item) => item.title === "PiTalk")).toBe(true);
+    expect([...state.notifications.values()].some((item) => item.title === "Chavoda")).toBe(true);
   });
 
   it("GET /api/services/status returns the service shape", async () => {

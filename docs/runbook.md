@@ -1,4 +1,4 @@
-# PiTalk Production Runbook
+# Chavoda Production Runbook
 
 ## References
 
@@ -35,14 +35,14 @@ GET /ready
 
 Expected:
 
-- `/health`: `{ status: 'ok', service: 'pitalk' }`
+- `/health`: `{ status: 'ok', service: 'chavoda' }`
 - `/ready`: `{ ready: true }`
 
 If `/ready` is false, verify Cloud Run environment, Google credentials, network egress, and Firestore availability.
 
 ## Rollback frontend
 
-Open Vercel Deployments, select the last known-good deployment, and promote/rollback it to production. Confirm Firebase Authorized Domains and `NEXT_PUBLIC_BACKEND_URL` remain unchanged.
+Roll back Firebase Hosting using its Release history and route Cloud Run to the previous known-good frontend revision. Confirm Firebase Authorized Domains and `NEXT_PUBLIC_BACKEND_URL` remain unchanged.
 
 ## Rollback backend
 
