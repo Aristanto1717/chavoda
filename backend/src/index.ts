@@ -258,4 +258,5 @@ app.use((error: unknown, req: Request, res: Response, _next: NextFunction) => {
 });
 
 const port = Number(process.env.PORT ?? 8080);
-app.listen(port, "0.0.0.0", () => console.log(`Chavoda API listening on port ${port}`));
+const host = "::";
+app.listen(port, host, () => console.log(`Server listening on ${host}:${port}`));
