@@ -11,7 +11,13 @@ if (admin.apps.length === 0) {
     try {
       serviceAccount = JSON.parse(credentialJson) as admin.ServiceAccount;
     } catch {
-      throw new Error("GOOGLE_APPLICATION_CREDENTIALS_JSON contains invalid JSON.");
+      // Describe the shape only: the value holds a private key and must never be logged.
+      const value = credentialJson.trim();
+      throw new Error(
+        "GOOGLE_APPLICATION_CREDENTIALS_JSON contains invalid JSON " +
+        `(length=${value.length}, startsWithBrace=${value.startsWith("{")}, endsWithBrace=${value.endsWith("}")}). ` +
+        "Paste the whole service account file, from { to }, without surrounding quotes."
+      );
     }
     admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
   } else {
