@@ -44,6 +44,8 @@ Add these in Render **Environment** settings:
 
 Never commit or paste service-account JSON into source files, logs, or Docker images. Use Render's secret environment controls. No Firebase Storage configuration is needed.
 
+Set the value to the raw service-account JSON object, for example the complete contents beginning with `{` and ending with `}`. Do not wrap it in shell quotes, and do not paste an abbreviated or redacted JSON value. A JSON string containing escaped newlines is supported by the backend, but the `project_id`, `client_email`, and `private_key` fields must remain present and valid. After correcting the secret, redeploy/restart the service and verify `/health` and `/ready`.
+
 Render free services may sleep after about 15 minutes without traffic, causing a cold start that can take around a minute. Free-instance hours are commonly limited to roughly 750 hours per workspace/month; verify current plan limits in Render's dashboard because quotas and availability change.
 
 ## Connect Vercel preview

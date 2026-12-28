@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import admin from "firebase-admin";
+import { parseFirebaseCredentials } from "./firebaseCredentials.js";
 
 const credentialJson = process.env.GOOGLE_APPLICATION_CREDENTIALS_JSON;
 const credentialPath = process.env.GOOGLE_APPLICATION_CREDENTIALS;
@@ -9,15 +10,11 @@ if (admin.apps.length === 0) {
   if (credentialJson) {
     let serviceAccount: admin.ServiceAccount;
     try {
-      serviceAccount = JSON.parse(credentialJson) as admin.ServiceAccount;
-    } catch {
-      // Describe the shape only: the value holds a private key and must never be logged.
-      const value = credentialJson.trim();
-      throw new Error(
-        "GOOGLE_APPLICATION_CREDENTIALS_JSON contains invalid JSON " +
-        `(length=${value.length}, startsWithBrace=${value.startsWith("{")}, endsWithBrace=${value.endsWith("}")}). ` +
-        "Paste the whole service account file, from { to }, without surrounding quotes."
-      );
+      serviceAccount = parseFirebaseCredentials(credentialJson);
+    } catch (error) {
+      throw error instanceof Error
+        ? error
+        : new Error("GOOGLE_APPLICATION_CREDENTIALS_JSON is invalid.");
     }
     admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
   } else {
