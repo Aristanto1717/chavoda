@@ -16,6 +16,7 @@ import {
   getFriends,
   acceptFriendRequest,
   rejectFriendRequest,
+  removeFriend,
   sendFriendRequest,
   discoverUsers,
   updateMyUserProfile,
@@ -147,6 +148,13 @@ export default function ProfilePage() {
     await refreshFriends();
   }
 
+  async function handleRemoveFriend(friendUid: string) {
+    if (!window.confirm("Hapus teman ini?")) return;
+    await removeFriend(friendUid);
+    notify("Teman dihapus");
+    await refreshFriends();
+  }
+
   async function handleSignOut() {
     if (auth) await signOut(auth);
     router.replace("/login");
@@ -257,10 +265,14 @@ export default function ProfilePage() {
         {friends.length === 0 ? <p>Belum ada teman.</p> : (
           <div className="leader-list">
             {friends.map((friend) => (
-              <Link className="leader-row" key={friend.uid} href="/chat">
+              <div className="leader-row" key={friend.uid}>
                 <span className="profile-avatar avatar-sm avatar-fallback">{friend.displayName.charAt(0).toUpperCase()}</span>
                 <strong>{friend.displayName}{friend.age === null || friend.age === undefined ? "" : ` · ${friend.age}`}</strong>
-              </Link>
+                <span className="leader-points">
+                  <button type="button" onClick={() => router.push("/chat")}>Chat</button>
+                  <button type="button" onClick={() => void handleRemoveFriend(friend.uid)}>Hapus</button>
+                </span>
+              </div>
             ))}
           </div>
         )}

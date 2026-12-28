@@ -163,11 +163,6 @@ router.post("/rooms/:id/leave", requireAuth, async (req, res: Response) => {
       res.status(409).json({ error: "You are not a member of this room." });
       return;
     }
-    const durationMinutes = elapsedRoomMinutes(initialMember.data()?.joinedAt);
-    if (adapterStatus.livekit.enabled) {
-      await awardRoomActivity({ roomId: id, uid: authedReq.user.uid, durationMinutes });
-    }
-
     const result = await db.runTransaction(async (transaction) => {
       const [snapshot, memberSnapshot] = await Promise.all([
         transaction.get(reference),
@@ -213,14 +208,56 @@ router.post("/rooms/:id/heartbeat", requireAuth, async (req, res: Response) => {
       return;
     }
     const durationMinutes = elapsedRoomMinutes(memberSnapshot.data()?.joinedAt);
-    const award = adapterStatus.livekit.enabled
-      ? await awardRoomActivity({ roomId: id, uid: authedReq.user.uid, durationMinutes })
-      : null;
+    if (!adapterStatus.livekit.enabled) {
+      res.json({
+        ok: true,
+        awarded: false,
+        durationMinutes,
+        rewardEligible: false,
+        livekitEnabled: false
+      });
+      return;
+    }
+
+    let livekitParticipant = false;
+    try {
+      const roomName = typeof roomSnapshot.data()?.name === "string"
+        ? roomSnapshot.data()?.name as string
+        : id;
+      livekitParticipant = await adapters.livekit.hasParticipant({
+        roomName,
+        identity: authedReq.user.uid
+      });
+    } catch {
+      res.status(502).json({
+        error: "LiveKit participation verification unavailable",
+        code: "LIVEKIT_PARTICIPATION_UNAVAILABLE"
+      });
+      return;
+    }
+    if (!livekitParticipant) {
+      res.status(403).json({
+        error: "LiveKit participation could not be verified",
+        code: "LIVEKIT_PARTICIPANT_NOT_FOUND",
+        awarded: false,
+        durationMinutes,
+        rewardEligible: false
+      });
+      return;
+    }
+
+    const award = await awardRoomActivity({
+      roomId: id,
+      uid: authedReq.user.uid,
+      durationMinutes,
+      livekitVerified: true
+    });
     res.json({
       ok: true,
       awarded: award !== null,
       durationMinutes,
-      rewardEligible: adapterStatus.livekit.enabled
+      rewardEligible: true,
+      livekitEnabled: true
     });
   } catch (error) {
     const status = typeof error === "object" && error !== null && "status" in error ? Number((error as { status: number }).status) : 500;

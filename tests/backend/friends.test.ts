@@ -57,7 +57,13 @@ vi.mock("../../backend/src/lib/firebaseAdmin.js", () => {
           return { exists: false, data: () => undefined };
         },
         set: (reference: { path: string }, data: Record<string, unknown>) => writes.push({ operation: "set", path: reference.path, data }),
-        update: (reference: { path: string }, data: Record<string, unknown>) => writes.push({ operation: "update", path: reference.path, data })
+        update: (reference: { path: string }, data: Record<string, unknown>) => writes.push({ operation: "update", path: reference.path, data }),
+        delete: (reference: { path: string }) => {
+          if (reference.path.startsWith("friendships/")) {
+            const [, owner, , friendUid] = reference.path.split("/");
+            state.friendships.delete(`${owner}/${friendUid}`);
+          }
+        }
       };
       await callback(transaction);
       writes.forEach((write) => {
@@ -132,5 +138,54 @@ describe("friends backend", () => {
     expect(response.status).toBe(200);
     expect(state.friendships.get("user-a/user-b")).toBeDefined();
     expect(state.friendships.get("user-b/user-a")).toBeDefined();
+  });
+
+  it("prevents a reverse pending request duplicate", async () => {
+    await request(app)
+      .post("/api/friends/requests")
+      .set("Authorization", "Bearer user-a")
+      .send({ friendUid: "user-b" });
+    const reverse = await request(app)
+      .post("/api/friends/requests")
+      .set("Authorization", "Bearer user-b")
+      .send({ friendUid: "user-a" });
+    expect(reverse.status).toBe(200);
+    expect(reverse.body.status).toBe("pending");
+    expect(state.requests.size).toBe(1);
+  });
+
+  it("blocks pending request from transitioning except to accepted or rejected", async () => {
+    await request(app)
+      .post("/api/friends/requests")
+      .set("Authorization", "Bearer user-a")
+      .send({ friendUid: "user-b" });
+    await request(app)
+      .post("/api/friends/requests/user-a_user-b/reject")
+      .set("Authorization", "Bearer user-b")
+      .send();
+    const replay = await request(app)
+      .post("/api/friends/requests/user-a_user-b/accept")
+      .set("Authorization", "Bearer user-b")
+      .send();
+    expect(replay.status).toBe(409);
+    expect(state.requests.get("user-a_user-b")?.status).toBe("rejected");
+  });
+
+  it("removes friendship both ways", async () => {
+    await request(app)
+      .post("/api/friends/requests")
+      .set("Authorization", "Bearer user-a")
+      .send({ friendUid: "user-b" });
+    await request(app)
+      .post("/api/friends/requests/user-a_user-b/accept")
+      .set("Authorization", "Bearer user-b")
+      .send();
+    const removed = await request(app)
+      .delete("/api/friends/user-b")
+      .set("Authorization", "Bearer user-a")
+      .send();
+    expect(removed.status).toBe(200);
+    expect(state.friendships.has("user-a/user-b")).toBe(false);
+    expect(state.friendships.has("user-b/user-a")).toBe(false);
   });
 });

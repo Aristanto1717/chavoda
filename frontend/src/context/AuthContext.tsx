@@ -11,6 +11,7 @@ import {
 } from "react";
 import { ensureProfile } from "@/lib/api";
 import { auth } from "@/lib/firebase";
+import { enablePushNotifications, pushNotificationsEnabled } from "@/lib/pushNotifications";
 
 export interface AuthContextValue {
   user: User | null;
@@ -43,6 +44,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         initializedUsers.current.clear();
         setLoading(false);
         return;
+      }
+
+      if (pushNotificationsEnabled()) {
+        void enablePushNotifications().catch(() => undefined);
       }
 
       if (!initializedUsers.current.has(currentUser.uid)) {

@@ -78,9 +78,14 @@ describe("reward earning rules", () => {
   });
 
   it("10 minute room activity awards 5 once per date bucket", async () => {
-    await awardRoomActivity({ roomId: "room-1", uid: "user-1", durationMinutes: 10 });
-    await awardRoomActivity({ roomId: "room-1", uid: "user-1", durationMinutes: 20 });
+    await awardRoomActivity({ roomId: "room-1", uid: "user-1", durationMinutes: 10, livekitVerified: true });
+    await awardRoomActivity({ roomId: "room-1", uid: "user-1", durationMinutes: 20, livekitVerified: true });
     expect(state.wallets.get("user-1")?.withdrawableReward).toBe(5);
+  });
+
+  it("room activity without LiveKit participation evidence is not rewarded", async () => {
+    await awardRoomActivity({ roomId: "room-1", uid: "user-1", durationMinutes: 20, livekitVerified: false });
+    expect(state.wallets.get("user-1")?.withdrawableReward).toBe(0);
   });
 
   it("daily login awards 2 once per day", async () => {

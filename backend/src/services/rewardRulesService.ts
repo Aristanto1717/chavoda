@@ -36,7 +36,9 @@ export async function awardRoomActivity(input: {
   roomId: string;
   uid: string;
   durationMinutes: number;
+  livekitVerified: boolean;
 }) {
+  if (!input.livekitVerified) return null;
   if (!Number.isSafeInteger(input.durationMinutes) || input.durationMinutes < 0 || input.durationMinutes > 240) {
     throw Object.assign(new Error("durationMinutes must be an integer from 0 to 240."), { status: 400 });
   }

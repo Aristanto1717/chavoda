@@ -1,3 +1,4 @@
+import admin from "firebase-admin";
 import { db, FieldValue } from "../../lib/firebaseAdmin.js";
 import { AdapterDisabledError } from "./piAdapter.js";
 
@@ -17,7 +18,7 @@ export interface NotificationAdapter {
   list(userId: string, limit?: number): Promise<NotificationItem[]>;
 }
 
-export function createNotificationAdapter(enabled: boolean): NotificationAdapter {
+export function createNotificationAdapter(enabled: boolean, pushEnabled = false): NotificationAdapter {
   const collection = (userId: string) => db.collection("notifications").doc(userId).collection("items");
 
   return {
@@ -32,6 +33,36 @@ export function createNotificationAdapter(enabled: boolean): NotificationAdapter
         read: false,
         createdAt: FieldValue.serverTimestamp()
       });
+
+      if (enabled && pushEnabled) {
+        try {
+          const tokenSnapshot = await db.collection("device_tokens").doc(input.userId).collection("tokens").get();
+          const tokens = tokenSnapshot.docs
+            .map((document) => typeof document.id === "string" ? document.id : "")
+            .filter(Boolean);
+          if (tokens.length > 0) {
+            const response = await admin.messaging().sendEachForMulticast({
+              tokens,
+              notification: { title: input.title, body: input.body },
+              data: Object.fromEntries(
+                Object.entries(input.data ?? {}).map(([key, value]) => [key, String(value)])
+              )
+            });
+            const deletePromises = response.responses.map(async (result, index) => {
+              if (result.success) return;
+              const code = result.error?.code ?? "";
+              if (code.includes("registration-token-not-registered") || code.includes("invalid-argument")) {
+                await db.collection("device_tokens").doc(input.userId).collection("tokens").doc(tokens[index]).delete();
+              }
+            });
+            await Promise.all(deletePromises);
+          }
+        } catch (error) {
+          console.warn("[notification] FCM delivery failed; in-app notification retained.", {
+            error: error instanceof Error ? error.message : "unknown"
+          });
+        }
+      }
       return { notificationId: reference.id };
     },
     async markRead(userId, notificationId): Promise<void> {

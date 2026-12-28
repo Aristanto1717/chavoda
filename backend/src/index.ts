@@ -71,7 +71,12 @@ app.get("/ready", async (_req, res: Response) => {
   try {
     await db.collection("users").limit(1).get();
     res.status(200).json({ ready: true });
-  } catch {
+  } catch (error) {
+    const code = typeof error === "object" && error !== null && "code" in error
+      ? String((error as { code?: unknown }).code)
+      : "unknown";
+    const message = error instanceof Error ? error.message : "Firestore readiness check failed";
+    console.error("[ready] Firestore check failed", { code, message });
     res.status(503).json({ ready: false });
   }
 });

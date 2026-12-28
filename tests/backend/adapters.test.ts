@@ -48,11 +48,14 @@ vi.mock("livekit-server-sdk", () => ({
   },
   RoomServiceClient: class {
     async createRoom(input: { name: string }) { return { sid: "lk-room-1", name: input.name }; }
+    async listParticipants(roomName: string) {
+      return roomName === "room-participant" ? [{ identity: "user-1" }] : [];
+    }
     async deleteRoom() {}
   }
 }));
 
-import { createLiveKitAdapter } from "../../backend/src/services/adapters/livekitAdapter.js";
+import { createLiveKitAdapter, liveKitParticipantPresent } from "../../backend/src/services/adapters/livekitAdapter.js";
 import { createNotificationAdapter } from "../../backend/src/services/adapters/notificationAdapter.js";
 import { createPiAdapter, AdapterDisabledError } from "../../backend/src/services/adapters/piAdapter.js";
 import servicesRouter from "../../backend/src/routes/services.js";
@@ -99,6 +102,17 @@ describe("adapter layer", () => {
     expect(token.token).toMatch(/^eyJ/);
   });
 
+  it("LiveKit participant verification is disabled for the stub adapter", async () => {
+    const livekit = createLiveKitAdapter(false);
+    await expect(livekit.hasParticipant({ roomName: "room-participant", identity: "user-1" })).resolves.toBe(false);
+  });
+
+  it("enabled LiveKit participant semantics match exact server identity", () => {
+    expect(liveKitParticipantPresent([{ identity: "user-1" }], "user-1")).toBe(true);
+    expect(liveKitParticipantPresent([{ identity: "user-2" }], "user-1")).toBe(false);
+    expect(liveKitParticipantPresent([], "user-1")).toBe(false);
+  });
+
   it("enabled Pi adapter uses mocked fetch", async () => {
     process.env.PI_API_KEY = "pi-key";
     process.env.PI_API_BASE_URL = "https://pi.example";
@@ -110,7 +124,7 @@ describe("adapter layer", () => {
   });
 
   it("notification adapter stores an item in Firestore", async () => {
-    const notification = createNotificationAdapter(true);
+    const notification = createNotificationAdapter(true, false);
     const result = await notification.send({
       userId: "user-1",
       title: "Chavoda",
@@ -119,6 +133,18 @@ describe("adapter layer", () => {
     });
     expect(result.notificationId).toBeTruthy();
     expect([...state.notifications.values()].some((item) => item.title === "Chavoda")).toBe(true);
+  });
+
+  it("push disabled keeps notification in-app without FCM delivery", async () => {
+    const notification = createNotificationAdapter(true, false);
+    const result = await notification.send({
+      userId: "user-1",
+      title: "Fallback in-app",
+      body: "Tetap tersimpan",
+      data: { type: "fallback" }
+    });
+    expect(result.notificationId).toBeTruthy();
+    expect([...state.notifications.values()].some((item) => item.body === "Tetap tersimpan")).toBe(true);
   });
 
   it("GET /api/services/status returns the service shape", async () => {
@@ -132,7 +158,8 @@ describe("adapter layer", () => {
     expect(response.body).toEqual({
       pi: { enabled: false, stub: true },
       livekit: { enabled: false, stub: true },
-      notifications: { enabled: false, stub: true }
+      notifications: { enabled: false, stub: true },
+      push: { enabled: false, stub: true }
     });
   });
 });

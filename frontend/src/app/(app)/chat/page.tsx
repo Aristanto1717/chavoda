@@ -41,10 +41,10 @@ export default function ChatPage() {
           .catch(() => undefined);
       }
     }, 10_000);
-    return () => window.clearInterval(timer);
     void getFriends()
       .then((result) => setFriends(result.friends))
       .catch(() => setFriends([]));
+    return () => window.clearInterval(timer);
   }, []);
 
   useEffect(() => {

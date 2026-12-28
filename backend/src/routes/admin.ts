@@ -8,10 +8,23 @@ import type { RequestContext } from "../middleware/requestContext.js";
 
 const router = Router();
 
-router.get("/users", requireAdmin, async (_req, res: Response) => {
+router.get("/users", requireAdmin, async (req, res: Response) => {
   try {
-    const snapshot = await db.collection("users").orderBy("createdAt", "desc").limit(100).get();
-    const users = snapshot.docs.map((document) => {
+    const limit = typeof req.query.limit === "string" ? Number(req.query.limit) : 20;
+    const safeLimit = Number.isInteger(limit) ? Math.min(Math.max(limit, 1), 100) : 20;
+    const role = typeof req.query.role === "string" && ["admin", "user"].includes(req.query.role) ? req.query.role : undefined;
+    const cursorId = typeof req.query.cursor === "string" ? req.query.cursor.trim() : "";
+    let query = db.collection("users").orderBy("createdAt", "desc");
+    if (role) query = db.collection("users").where("role", "==", role).orderBy("createdAt", "desc");
+    if (cursorId) {
+      const cursor = await db.collection("users").doc(cursorId).get();
+      if (!cursor.exists) return res.status(400).json({ error: "Invalid cursor", code: "INVALID_CURSOR" });
+      query = query.startAfter(cursor);
+    }
+    const snapshot = await query.limit(safeLimit + 1).get();
+    const hasMore = snapshot.docs.length > safeLimit;
+    const pageDocs = hasMore ? snapshot.docs.slice(0, safeLimit) : snapshot.docs;
+    const users = pageDocs.map((document) => {
       const data = document.data();
       return {
         uid: document.id,
@@ -22,7 +35,7 @@ router.get("/users", requireAdmin, async (_req, res: Response) => {
         createdAt: data.createdAt ?? null
       };
     });
-    res.json(users);
+    res.json({ items: users, nextCursor: hasMore ? pageDocs[pageDocs.length - 1]?.id ?? null : null });
   } catch {
     res.status(500).json({ error: "Unable to retrieve users", code: "ADMIN_USERS_FAILED" });
   }
@@ -67,10 +80,20 @@ router.patch("/users/:uid/role", requireAdmin, async (req, res: Response) => {
 router.get("/audit-logs", requireAdmin, async (req, res: Response) => {
   try {
     const action = typeof req.query.action === "string" ? req.query.action : undefined;
-    let query = db.collection("audit_logs").orderBy("createdAt", "desc").limit(50);
-    if (action) query = db.collection("audit_logs").where("action", "==", action).orderBy("createdAt", "desc").limit(50);
-    const snapshot = await query.get();
-    const logs = snapshot.docs.map((document) => {
+    const limit = typeof req.query.limit === "string" ? Number(req.query.limit) : 20;
+    const safeLimit = Number.isInteger(limit) ? Math.min(Math.max(limit, 1), 100) : 20;
+    const cursorId = typeof req.query.cursor === "string" ? req.query.cursor.trim() : "";
+    let query = db.collection("audit_logs").orderBy("createdAt", "desc");
+    if (action) query = db.collection("audit_logs").where("action", "==", action).orderBy("createdAt", "desc");
+    if (cursorId) {
+      const cursor = await db.collection("audit_logs").doc(cursorId).get();
+      if (!cursor.exists) return res.status(400).json({ error: "Invalid cursor", code: "INVALID_CURSOR" });
+      query = query.startAfter(cursor);
+    }
+    const snapshot = await query.limit(safeLimit + 1).get();
+    const hasMore = snapshot.docs.length > safeLimit;
+    const pageDocs = hasMore ? snapshot.docs.slice(0, safeLimit) : snapshot.docs;
+    const logs = pageDocs.map((document) => {
       const data = document.data();
       return {
         id: document.id,
@@ -81,7 +104,7 @@ router.get("/audit-logs", requireAdmin, async (req, res: Response) => {
         createdAt: data.createdAt ?? null
       };
     });
-    res.json(logs);
+    res.json({ items: logs, nextCursor: hasMore ? pageDocs[pageDocs.length - 1]?.id ?? null : null });
   } catch {
     res.status(500).json({ error: "Unable to retrieve audit logs", code: "ADMIN_AUDIT_FAILED" });
   }

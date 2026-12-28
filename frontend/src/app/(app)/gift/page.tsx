@@ -109,7 +109,13 @@ export default function GiftPage() {
           <div className="gift-form-heading"><span className={`gift-form-emoji ${selectedGift.color}`}>{selectedGift.emoji}</span><span><strong>Kirim {selectedGift.name}</strong><small>{formatNumber(selectedGift.priceCredit)} credit per gift</small></span></div>
           <label className="gift-field" htmlFor="gift-receiver"><span>UID penerima</span><input id="gift-receiver" required value={receiverId} onChange={(event) => setReceiverId(event.target.value)} placeholder="Masukkan Firebase UID" autoComplete="off" /></label>
           {friends.length > 0 && (
-            <label className="gift-field" htmlFor="gift-friend"><span>Pilih teman</span><select id="gift-friend" value="" onChange={(event) => { if (event.target.value) setReceiverId(event.target.value); }}><option value="">Pilih dari daftar teman</option>{friends.map((friend) => <option key={friend.uid} value={friend.uid}>{friend.displayName}</option>)}</select></label>
+            <label className="gift-field" htmlFor="gift-friend">
+              <span>Pilih teman</span>
+              <select id="gift-friend" value={friends.some((friend) => friend.uid === receiverId) ? receiverId : ""} onChange={(event) => setReceiverId(event.target.value)}>
+                <option value="">Pilih dari daftar teman</option>
+                {friends.map((friend) => <option key={friend.uid} value={friend.uid}>{friend.displayName}</option>)}
+              </select>
+            </label>
           )}
           <div className="gift-form-row">
             <label className="gift-field" htmlFor="gift-quantity"><span>Jumlah</span><input id="gift-quantity" type="number" min="1" max="99" step="1" value={quantity} onChange={(event) => setQuantity(event.target.value)} /></label>

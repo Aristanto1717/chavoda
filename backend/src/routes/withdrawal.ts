@@ -123,7 +123,14 @@ router.post("/withdrawals/:id/approve", requireAdmin, async (req, res: Response)
     if (userId) {
       try { await notifyUser(userId, { title: "Penarikan disetujui", body: "Permintaan withdrawal reward kamu telah disetujui.", data: { type: "withdrawal_approved", requestId } }); } catch { /* notification is best-effort */ }
     }
-    await writeAuditLog({ actorUid: authedReq.user.uid, action: "withdrawal_approve", targetType: "withdrawal_request", targetId: requestId, metadata: {}, requestId: (req as RequestContext).requestId }).catch(() => undefined);
+    await writeAuditLog({
+      actorUid: authedReq.user.uid,
+      action: "withdrawal_approve",
+      targetType: "withdrawal_request",
+      targetId: requestId,
+      metadata: { status: "approved", amount: requestSnapshot.data()?.amount, method: requestSnapshot.data()?.method },
+      requestId: (req as RequestContext).requestId
+    }).catch(() => undefined);
     res.status(200).json(result);
   } catch (error) {
     sendServiceError(error, res, "Unable to approve withdrawal request.");
@@ -147,7 +154,20 @@ router.post("/withdrawals/:id/reject", requireAdmin, async (req, res: Response) 
     if (userId) {
       try { await notifyUser(userId, { title: "Penarikan ditolak", body: "Permintaan withdrawal ditolak dan reward dikembalikan.", data: { type: "withdrawal_rejected", requestId } }); } catch { /* notification is best-effort */ }
     }
-    await writeAuditLog({ actorUid: authedReq.user.uid, action: "withdrawal_reject", targetType: "withdrawal_request", targetId: requestId, metadata: parsed.data.reason ? { reasonPresent: true } : {}, requestId: (req as RequestContext).requestId }).catch(() => undefined);
+    await writeAuditLog({
+      actorUid: authedReq.user.uid,
+      action: "withdrawal_reject",
+      targetType: "withdrawal_request",
+      targetId: requestId,
+      metadata: {
+        status: "rejected",
+        reasonPresent: parsed.data.reason ? true : false,
+        reason: parsed.data.reason?.trim() || null,
+        amount: requestSnapshot.data()?.amount,
+        method: requestSnapshot.data()?.method
+      },
+      requestId: (req as RequestContext).requestId
+    }).catch(() => undefined);
     res.status(200).json(result);
   } catch (error) {
     sendServiceError(error, res, "Unable to reject withdrawal request.");

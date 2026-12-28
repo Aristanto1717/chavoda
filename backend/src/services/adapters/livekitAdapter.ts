@@ -16,6 +16,7 @@ export interface LiveKitTokenResult {
 export interface LiveKitAdapter {
   createRoom(input: { roomName: string; metadata?: Record<string, unknown> }): Promise<LiveKitResult>;
   createToken(input: { roomName: string; identity: string; ttlSeconds: number }): Promise<LiveKitTokenResult>;
+  hasParticipant(input: { roomName: string; identity: string }): Promise<boolean>;
   endRoom(roomName: string): Promise<void>;
 }
 
@@ -37,6 +38,15 @@ function liveKitConfig(): { apiKey: string; apiSecret: string; url: string } {
   return { apiKey, apiSecret, url };
 }
 
+export function liveKitParticipantPresent(
+  participants: Array<{ identity?: unknown }>,
+  identity: string
+): boolean {
+  return participants.some((participant) =>
+    typeof participant.identity === "string" && participant.identity === identity
+  );
+}
+
 export function createLiveKitAdapter(enabled: boolean): LiveKitAdapter {
   return {
     async createRoom(input): Promise<LiveKitResult> {
@@ -55,6 +65,16 @@ export function createLiveKitAdapter(enabled: boolean): LiveKitAdapter {
       token.addGrant({ roomJoin: true, room: input.roomName });
       const jwt = await withTimeout(token.toJwt());
       return { token: jwt, url: config.url, stub: false };
+    },
+    async hasParticipant(input): Promise<boolean> {
+      if (!enabled) return false;
+      const config = liveKitConfig();
+      const client = new RoomServiceClient(config.url, config.apiKey, config.apiSecret);
+      const participants = await withTimeout(client.listParticipants(input.roomName));
+      return liveKitParticipantPresent(
+        participants.map((participant) => ({ identity: participant.identity })),
+        input.identity
+      );
     },
     async endRoom(roomName: string): Promise<void> {
       if (!enabled) throw new AdapterDisabledError("LiveKit");

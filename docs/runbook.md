@@ -9,6 +9,7 @@
 - Cost: `docs/cost-alerts.md`
 - Security: `docs/security.md`
 - QA: `docs/qa-checklist.md`
+- Withdrawal payout: `docs/withdrawal-payout.md`
 
 ## Restart backend
 
@@ -130,3 +131,61 @@ If a new backend revision was deployed, use the previous known-good revision aft
 - Check Firebase Usage and billing alerts.
 - Run the manual Firestore backup once per day.
 - Verify latest backup files exist under `backups/YYYY-MM-DD-HHMMSS-*`.
+
+## Manual withdrawal payout operations
+
+Follow `docs/withdrawal-payout.md`. Do not perform payout operations directly in Firestore or use client-side balance edits.
+
+### Before payout
+
+- [ ] Confirm the request is in `pending` or `approved` status.
+- [ ] Confirm the requester UID from Firebase Auth.
+- [ ] Confirm amount and method match `withdrawal_requests/{requestId}`.
+- [ ] Confirm the reward hold exists in `ledger` with the same idempotency key.
+- [ ] Confirm `wallets/{uid}.withdrawableReward` reflects the hold.
+- [ ] Confirm `accountRefMasked` is consistent with the approved beneficiary.
+- [ ] Confirm only an admin role approved the request.
+- [ ] Confirm no existing payout reference is already associated with the request.
+- [ ] For a high-risk or first-time payout, require two independent operators.
+
+### Execute payout
+
+- [ ] Use only the approved Pi or bank payout channel.
+- [ ] Record payout reference, channel, date, and operator UID outside raw account details.
+- [ ] Reconcile amount against the withdrawal request.
+- [ ] Obtain second reviewer confirmation for high-risk payouts.
+- [ ] Do not store raw account numbers, credentials, service-account keys, or secret tokens in audit metadata.
+
+### Reconcile after payout
+
+- [ ] Verify `withdrawal_requests/{requestId}.status == "approved"`.
+- [ ] Verify `approvedBy` and `approvedAt`.
+- [ ] Verify the reward hold/debit ledger entry.
+- [ ] Verify the external payout reference in the operational record.
+- [ ] Verify external payout status and amount.
+- [ ] Record payout completion or failure evidence for the same request ID.
+- [ ] Preserve audit logs and request IDs.
+
+### Reject or refund
+
+- [ ] Confirm the request is still `pending`.
+- [ ] Have an admin reject through the backend process.
+- [ ] Record a short rejection reason.
+- [ ] Verify status becomes `rejected`.
+- [ ] Verify wallet reward balance is restored.
+- [ ] Verify the compensating refund ledger entry uses `refund:{requestId}`.
+- [ ] Verify no duplicate refund entry exists.
+- [ ] Notify the user through the existing best-effort notification flow.
+
+### Stop conditions
+
+Stop payout operations and escalate if:
+
+- wallet and ledger hold amounts do not match;
+- approval actor cannot be verified;
+- payout reference is duplicated;
+- account reference is inconsistent;
+- request status is missing or rejected;
+- there are direct Firestore mutations to wallets or ledger;
+- payout evidence or audit metadata is missing;
+- service secrets or account credentials appear in logs or chat.

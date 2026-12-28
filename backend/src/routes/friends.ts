@@ -45,13 +45,24 @@ router.post("/requests", requireAuth, async (req, res: Response) => {
         res.json({ ok: true, status: "pending", requestId: reverseRequest.id, idempotent: true });
         return;
       }
+      if (reverseData.status === "accepted") {
+        res.json({ ok: true, status: "friends", idempotent: true });
+        return;
+      }
+      if (reverseData.status === "rejected") {
+        res.json({ ok: true, status: "rejected", requestId: reverseRequest.id, idempotent: true });
+        return;
+      }
     }
 
     const id = requestId(authedReq.user.uid, friendUid);
     const reference = db.collection("friend_requests").doc(id);
     await db.runTransaction(async (transaction) => {
       const existing = await transaction.get(reference);
-      if (existing.exists) return;
+      if (existing.exists) {
+        const existingStatus = existing.data()?.status;
+        if (existingStatus === "pending" || existingStatus === "accepted" || existingStatus === "rejected") return;
+      }
       const reverseReference = db.collection("friend_requests").doc(requestId(friendUid, authedReq.user.uid));
       const reverse = await transaction.get(reverseReference);
       if (reverse.exists && reverse.data()?.status === "pending") return;
@@ -122,6 +133,35 @@ router.post("/requests/:id/reject", requireAuth, async (req, res: Response) => {
       : 500;
     res.status(status >= 400 && status <= 599 ? status : 500).json({
       error: error instanceof Error ? error.message : "Unable to reject friend request"
+    });
+  }
+});
+
+router.delete("/:uid", requireAuth, async (req, res: Response) => {
+  const authedReq = req as AuthedRequest;
+  const friendUid = Array.isArray(req.params.uid) ? req.params.uid[0] : req.params.uid;
+  if (!friendUid || friendUid === authedReq.user.uid) {
+    res.status(400).json({ error: "Invalid friend UID", code: "INVALID_FRIEND" });
+    return;
+  }
+  try {
+    await db.runTransaction(async (transaction) => {
+      const ownRef = db.collection("friendships").doc(authedReq.user.uid).collection("friends").doc(friendUid);
+      const otherRef = db.collection("friendships").doc(friendUid).collection("friends").doc(authedReq.user.uid);
+      const [own, other] = await Promise.all([transaction.get(ownRef), transaction.get(otherRef)]);
+      if (!own.exists && !other.exists) {
+        throw Object.assign(new Error("Friendship not found"), { status: 404 });
+      }
+      if (own.exists) transaction.delete(ownRef);
+      if (other.exists) transaction.delete(otherRef);
+    });
+    res.json({ ok: true, removedUid: friendUid });
+  } catch (error) {
+    const status = typeof error === "object" && error !== null && "status" in error
+      ? Number((error as { status?: number }).status)
+      : 500;
+    res.status(status >= 400 && status <= 599 ? status : 500).json({
+      error: error instanceof Error ? error.message : "Unable to remove friend"
     });
   }
 });

@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { useParams } from "next/navigation";
-import { getEvent, getEventParticipants, getMyProfile, joinEvent, leaveEvent, updateEvent, type EventParticipantsResponse, type ChavodaEvent } from "@/lib/api";
+import { checkInEvent, getEvent, getEventParticipants, getMyProfile, joinEvent, leaveEvent, updateEvent, type EventParticipantsResponse, type ChavodaEvent } from "@/lib/api";
 
 export default function EventDetailPage() {
   const params = useParams<{ eventId: string }>();
@@ -18,6 +18,8 @@ export default function EventDetailPage() {
   const [participants, setParticipants] = useState<EventParticipantsResponse>({ count: 0, joined: false, participants: [] });
   const [joined, setJoined] = useState(false);
   const [joining, setJoining] = useState(false);
+  const [checkedIn, setCheckedIn] = useState(false);
+  const [loadingParticipants, setLoadingParticipants] = useState(false);
 
   useEffect(() => {
     void getEvent(params.eventId)
@@ -38,6 +40,7 @@ export default function EventDetailPage() {
       .then((result) => {
         setParticipants(result);
         setJoined(result.joined);
+        setCheckedIn(result.checkedIn === true);
       })
       .catch(() => setParticipants({ count: 0, joined: false, participants: [] }));
   }, [params.eventId]);
@@ -65,6 +68,33 @@ export default function EventDetailPage() {
       setParticipants(result);
     } finally {
       setJoining(false);
+    }
+  }
+
+  async function handleCheckIn() {
+    if (joining || !joined) return;
+    setJoining(true);
+    try {
+      await checkInEvent(params.eventId);
+      setCheckedIn(true);
+      const result = await getEventParticipants(params.eventId);
+      setParticipants(result);
+    } finally {
+      setJoining(false);
+    }
+  }
+
+  async function loadMoreParticipants() {
+    if (!participants.nextCursor || loadingParticipants) return;
+    setLoadingParticipants(true);
+    try {
+      const result = await getEventParticipants(params.eventId, participants.nextCursor);
+      setParticipants((current) => ({
+        ...result,
+        participants: [...current.participants, ...result.participants]
+      }));
+    } finally {
+      setLoadingParticipants(false);
     }
   }
 
@@ -109,16 +139,27 @@ export default function EventDetailPage() {
           Batal Ikut
         </button>
       )}
+      {joined && (
+        <button type="button" className="primary-button" disabled={checkedIn || joining} onClick={() => void handleCheckIn()}>
+          {checkedIn ? "Sudah check-in" : "Check-in Event"}
+        </button>
+      )}
       <p>{participants.count} peserta</p>
       {typeof event.capacity === "number" && <p>Kapasitas: {participants.count}/{event.capacity}</p>}
       {participants.participants.length > 0 && (
         <div className="leader-list">
-          {participants.participants.slice(0, 20).map((participant) => (
+          {participants.participants.map((participant) => (
             <div className="leader-row" key={participant.uid}>
               <span className="profile-avatar avatar-sm avatar-fallback">{participant.displayName.charAt(0).toUpperCase()}</span>
               <strong>{participant.displayName}</strong>
+              {participant.checkedIn && <span>Sudah check-in</span>}
             </div>
           ))}
+          {participants.nextCursor && (
+            <button type="button" className="room-leave-button" disabled={loadingParticipants} onClick={() => void loadMoreParticipants()}>
+              {loadingParticipants ? "Memuat..." : "Muatan peserta berikutnya"}
+            </button>
+          )}
         </div>
       )}
       {isAdmin && <button type="button" className="primary-button" onClick={() => setEditing(true)}>Edit Event</button>}

@@ -1,6 +1,12 @@
 import { Router, type Response } from "express";
 import { db, FieldValue } from "../lib/firebaseAdmin.js";
 import { requireAuth, type AuthedRequest } from "../middleware/auth.js";
+import { z } from "zod";
+import { createNotificationAdapter } from "../services/adapters/notificationAdapter.js";
+
+const notificationsEnabled = process.env.FEATURE_NOTIFICATIONS_ENABLED?.toLowerCase() === "true";
+const pushEnabled = process.env.FEATURE_PUSH_ENABLED?.toLowerCase() === "true";
+const notificationAdapter = createNotificationAdapter(notificationsEnabled, pushEnabled);
 
 const router = Router();
 
@@ -8,18 +14,43 @@ export async function notifyUser(
   uid: string,
   input: { title: string; body: string; data?: Record<string, unknown> }
 ): Promise<string> {
-  const reference = db.collection("notifications").doc(uid).collection("items").doc();
-  await reference.set({
-    id: reference.id,
-    userId: uid,
-    title: input.title,
-    body: input.body,
-    data: input.data ?? null,
-    read: false,
-    createdAt: FieldValue.serverTimestamp()
-  });
-  return reference.id;
+  const result = await notificationAdapter.send({ userId: uid, ...input });
+  return result.notificationId;
 }
+
+const deviceTokenSchema = z.object({
+  token: z.string().trim().min(20).max(4096),
+  platform: z.enum(["web", "android", "ios"]).optional(),
+  userAgent: z.string().trim().max(500).optional()
+});
+
+router.post("/device-token", requireAuth, async (req, res: Response) => {
+  const parsed = deviceTokenSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid device token", details: parsed.error.flatten() });
+    return;
+  }
+  const authedReq = req as AuthedRequest;
+  await db.collection("device_tokens").doc(authedReq.user.uid).collection("tokens").doc(parsed.data.token).set({
+    token: parsed.data.token,
+    platform: parsed.data.platform ?? "web",
+    userAgent: parsed.data.userAgent ?? null,
+    createdAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp()
+  }, { merge: true });
+  res.json({ ok: true });
+});
+
+router.delete("/device-token", requireAuth, async (req, res: Response) => {
+  const parsed = z.object({ token: z.string().trim().min(20).max(4096) }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid device token" });
+    return;
+  }
+  const authedReq = req as AuthedRequest;
+  await db.collection("device_tokens").doc(authedReq.user.uid).collection("tokens").doc(parsed.data.token).delete();
+  res.json({ ok: true });
+});
 
 router.get("/", requireAuth, async (req, res: Response) => {
   const authedReq = req as AuthedRequest;

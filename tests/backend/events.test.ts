@@ -26,6 +26,10 @@ vi.mock("../../backend/src/lib/firebaseAdmin.js", () => {
               get: async () => {
                 const value = state.participants.get(`${resolvedId}/${nestedId}`);
                 return { exists: Boolean(value), data: () => value };
+              },
+              set: async (data: Record<string, unknown>, options?: { merge?: boolean }) => {
+                if (options?.merge) state.participants.set(`${resolvedId}/${nestedId}`, { ...(state.participants.get(`${resolvedId}/${nestedId}`) ?? {}), ...data });
+                else state.participants.set(`${resolvedId}/${nestedId}`, data);
               }
             }),
             count: () => ({
@@ -38,10 +42,15 @@ vi.mock("../../backend/src/lib/firebaseAdmin.js", () => {
                 size: [...state.participants.keys()].filter((key) => key.startsWith(`${resolvedId}/`)).length,
                 docs: [...state.participants.entries()].filter(([key]) => key.startsWith(`${resolvedId}/`)).map(([key, data]) => ({ id: key.split("/")[1], data: () => data }))
               })
+            }),
+            orderBy: () => ({
+              startAfter: () => ({ limit: (limit: number) => ({ get: async () => ({ docs: [...state.participants.entries()].filter(([key]) => key.startsWith(`${resolvedId}/`)).slice(0, limit).map(([key, data]) => ({ id: key.split("/")[1], data: () => data })) }) }) }),
+              limit: (limit: number) => ({ get: async () => ({ docs: [...state.participants.entries()].filter(([key]) => key.startsWith(`${resolvedId}/`)).slice(0, limit).map(([key, data]) => ({ id: key.split("/")[1], data: () => data })) }) })
             })
           }),
           set: async (data: Record<string, unknown>) => { if (collection === "events") state.events.set(resolvedId, data); },
-          update: async (data: Record<string, unknown>) => { if (collection === "events") state.events.set(resolvedId, { ...(state.events.get(resolvedId) ?? {}), ...data }); }
+          update: async (data: Record<string, unknown>) => { if (collection === "events") state.events.set(resolvedId, { ...(state.events.get(resolvedId) ?? {}), ...data }); },
+          delete: async () => { if (collection === "events") state.events.delete(resolvedId); }
         };
       },
       where: () => ({ orderBy: () => ({ limit: () => ({ get: async () => ({ docs: [...state.events.entries()].map(([id, data]) => ({ id, data: () => data })) }) }) }) }),
@@ -63,6 +72,12 @@ vi.mock("../../backend/src/lib/firebaseAdmin.js", () => {
           return { exists: false, data: () => undefined };
         },
         set: (reference: { path: string }, data: Record<string, unknown>) => writes.push({ operation: "set", path: reference.path, data }),
+        update: (reference: { path: string }, data: Record<string, unknown>) => {
+          if (reference.path.startsWith("events/")) {
+            const eventId = reference.path.split("/")[1];
+            state.events.set(eventId, { ...(state.events.get(eventId) ?? {}), ...data });
+          }
+        },
         delete: (reference: { path: string }) => writes.push({ operation: "delete", path: reference.path })
       };
       await callback(transaction);
@@ -102,7 +117,7 @@ beforeEach(() => {
   state.events.clear();
   state.users.clear();
   state.participants.clear();
-  state.events.set("event-1", { id: "event-1", title: "Music Night", isActive: true, startAt: "2026-12-20T10:00:00Z" });
+  state.events.set("event-1", { id: "event-1", title: "Music Night", isActive: true, startAt: "2026-12-20T10:00:00Z", endAt: "2026-12-20T12:00:00Z" });
 });
 
 describe("events backend", () => {
@@ -132,6 +147,20 @@ describe("events backend", () => {
     expect(response.status).toBe(400);
   });
 
+  it("allows admin to disable, enable, list, and delete events", async () => {
+    const disabled = await request(app).patch("/api/events/event-1").set("Authorization", "Bearer admin-token").send({ isActive: false });
+    expect(disabled.status).toBe(200);
+    expect(state.events.get("event-1")?.isActive).toBe(false);
+
+    const list = await request(app).get("/api/events/admin/list").set("Authorization", "Bearer admin-token");
+    expect(list.status).toBe(200);
+    expect(list.body.items).toHaveLength(1);
+
+    const deleted = await request(app).delete("/api/events/event-1").set("Authorization", "Bearer admin-token");
+    expect(deleted.status).toBe(200);
+    expect(state.events.has("event-1")).toBe(false);
+  });
+
   it("joins an event idempotently and lists participants", async () => {
     const first = await request(app).post("/api/events/event-1/join").set("Authorization", "Bearer user-token").send();
     const replay = await request(app).post("/api/events/event-1/join").set("Authorization", "Bearer user-token").send();
@@ -157,6 +186,55 @@ describe("events backend", () => {
     const response = await request(app).get("/api/events/event-1/participants").set("Authorization", "Bearer user-token");
     expect(response.status).toBe(200);
     expect(response.body).toMatchObject({ count: 0, joined: false, participants: [] });
+  });
+
+  it("rejects join when event capacity is reached", async () => {
+    state.events.set("event-1", {
+      id: "event-1",
+      title: "Limited Event",
+      isActive: true,
+      capacity: 1,
+      participantCount: 1,
+      startAt: "2026-12-20T10:00:00Z",
+      endAt: "2026-12-20T12:00:00Z"
+    });
+    const response = await request(app).post("/api/events/event-1/join").set("Authorization", "Bearer user-token").send();
+    expect(response.status).toBe(409);
+    expect(state.participants.size).toBe(0);
+  });
+
+  it("allows joined participant to check in and exposes checked-in state", async () => {
+    const now = Date.now();
+    state.events.set("event-1", {
+      id: "event-1",
+      title: "Live Event",
+      isActive: true,
+      startAt: new Date(now - 60_000).toISOString(),
+      endAt: new Date(now + 60 * 60_000).toISOString()
+    });
+    await request(app).post("/api/events/event-1/join").set("Authorization", "Bearer user-token").send();
+    const checkIn = await request(app).post("/api/events/event-1/check-in").set("Authorization", "Bearer user-token").send();
+    const participants = await request(app).get("/api/events/event-1/participants").set("Authorization", "Bearer user-token");
+
+    expect(checkIn.status).toBe(200);
+    expect(checkIn.body).toMatchObject({ ok: true, checkedIn: true });
+    expect(participants.body.checkedIn).toBe(true);
+  });
+
+  it("rejects check-in before an event window and for non-participants", async () => {
+    state.events.set("event-1", {
+      id: "event-1",
+      title: "Future Event",
+      isActive: true,
+      startAt: new Date(Date.now() + 60 * 60_000).toISOString(),
+      endAt: new Date(Date.now() + 2 * 60 * 60_000).toISOString()
+    });
+    const outsider = await request(app).post("/api/events/event-1/check-in").set("Authorization", "Bearer user-token").send();
+    expect(outsider.status).toBe(409);
+
+    await request(app).post("/api/events/event-1/join").set("Authorization", "Bearer user-token").send();
+    const tooEarly = await request(app).post("/api/events/event-1/check-in").set("Authorization", "Bearer user-token").send();
+    expect(tooEarly.status).toBe(409);
   });
 
   it("rejects joining an inactive event", async () => {

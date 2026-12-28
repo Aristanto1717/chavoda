@@ -9,7 +9,8 @@ import LoadingSkeleton from "@/components/ui/LoadingSkeleton";
 import EmptyState from "@/components/ui/EmptyState";
 import ErrorState from "@/components/ui/ErrorState";
 import { db } from "@/lib/firebase";
-import { collection, limit, onSnapshot, orderBy, query } from "firebase/firestore";
+import { collection, doc, getDoc, limit, onSnapshot, orderBy, query } from "firebase/firestore";
+import { isChatParticipant, mapChatMessages } from "@/lib/chatRealtime";
 
 export default function ChatThreadPage() {
   const params = useParams<{ threadId: string }>();
@@ -37,28 +38,25 @@ export default function ChatThreadPage() {
   }, [params.threadId]);
 
   useEffect(() => {
-    if (!db) return;
-    const messagesQuery = query(
-      collection(db, "chat_threads", params.threadId, "messages"),
-      orderBy("createdAt", "desc"),
-      limit(50)
-    );
-    const unsubscribe = onSnapshot(messagesQuery, (snapshot) => {
-      const liveMessages = snapshot.docs
-        .map((document) => ({ id: document.id, ...(document.data() as Omit<ChatMessage, "id">) }))
-        .reverse();
-      setMessages(liveMessages);
+    if (!db || !user) {
       setLoading(false);
-      setError(null);
-    }, () => setError("Pesan belum dapat dimuat."));
-    return () => unsubscribe();
-  }, [params.threadId]);
+      setError("Sesi pengguna belum siap.");
+      return;
+    }
 
-  useEffect(() => {
     let timer: ReturnType<typeof setInterval> | null = null;
+    let unsubscribeListener: (() => void) | null = null;
+    let active = true;
+
+    const stopPolling = () => {
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
 
     const startPolling = () => {
-      if (timer) clearInterval(timer);
+      stopPolling();
       if (document.visibilityState === "visible") {
         void refreshMessages();
         timer = setInterval(() => {
@@ -69,16 +67,64 @@ export default function ChatThreadPage() {
 
     const onVisibilityChange = () => {
       if (document.visibilityState === "visible") startPolling();
-      else if (timer) { clearInterval(timer); timer = null; }
+      else stopPolling();
     };
 
-    startPolling();
     document.addEventListener("visibilitychange", onVisibilityChange);
+
+    void (async () => {
+      try {
+        await refreshMessages();
+        if (!active) return;
+
+        const threadSnapshot = await getDoc(doc(db, "chat_threads", params.threadId));
+        if (!threadSnapshot.exists()) {
+          setError("Percakapan tidak ditemukan.");
+          setLoading(false);
+          startPolling();
+          return;
+        }
+        if (!isChatParticipant(threadSnapshot.data().participants, user.uid)) {
+          setError("Kamu bukan peserta percakapan ini.");
+          setLoading(false);
+          return;
+        }
+
+        const messagesQuery = query(
+          collection(db, "chat_threads", params.threadId, "messages"),
+          orderBy("createdAt", "desc"),
+          limit(50)
+        );
+        unsubscribeListener = onSnapshot(messagesQuery, (snapshot) => {
+          if (!active) return;
+          if (snapshot.metadata.fromCache) {
+            startPolling();
+            return;
+          }
+          stopPolling();
+          setMessages(mapChatMessages(snapshot.docs));
+          setLoading(false);
+          setError(null);
+        }, () => {
+          if (!active) return;
+          setError("Koneksi realtime terputus. Menggunakan polling.");
+          startPolling();
+        });
+      } catch {
+        if (!active) return;
+        setError("Pesan belum dapat dimuat.");
+        setLoading(false);
+        startPolling();
+      }
+    })();
+
     return () => {
-      if (timer) clearInterval(timer);
+      active = false;
+      stopPolling();
+      if (unsubscribeListener) unsubscribeListener();
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [refreshMessages]);
+  }, [params.threadId, refreshMessages, user]);
 
   async function handleSend(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

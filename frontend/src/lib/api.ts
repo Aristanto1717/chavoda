@@ -281,12 +281,15 @@ export interface EventParticipant {
   uid: string;
   displayName: string;
   photoURL: string;
+  checkedIn?: boolean;
 }
 
 export interface EventParticipantsResponse {
   count: number;
   joined: boolean;
+  checkedIn?: boolean;
   participants: EventParticipant[];
+  nextCursor?: string | null;
 }
 
 export interface GiftCatalogItem {
@@ -335,6 +338,11 @@ export interface AdminAuditLog {
   targetType: string;
   targetId: string;
   createdAt?: unknown;
+}
+
+export interface AdminPage<T> {
+  items: T[];
+  nextCursor: string | null;
 }
 
 export async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -640,6 +648,20 @@ export async function sendChatMessage(threadId: string, text: string): Promise<C
   return apiFetch<ChatMessage>(`/api/chat/threads/${encodeURIComponent(threadId)}/messages`, { method: "POST", body: JSON.stringify({ text }) });
 }
 
+export async function registerDeviceToken(token: string): Promise<{ ok: true }> {
+  return apiFetch<{ ok: true }>("/api/notifications/device-token", {
+    method: "POST",
+    body: JSON.stringify({ token, platform: "web", userAgent: navigator.userAgent })
+  });
+}
+
+export async function unregisterDeviceToken(token: string): Promise<{ ok: true }> {
+  return apiFetch<{ ok: true }>("/api/notifications/device-token", {
+    method: "DELETE",
+    body: JSON.stringify({ token })
+  });
+}
+
 export async function getEvents(): Promise<ChavodaEvent[]> {
   const events = await apiFetch<ChavodaEvent[]>("/api/events", { method: "GET" });
   return Array.isArray(events) ? events : [];
@@ -663,6 +685,17 @@ export async function updateEvent(id: string, input: Partial<CreateEventInput>):
   });
 }
 
+export async function getAdminEvents(limit = 20, cursor?: string): Promise<AdminPage<ChavodaEvent>> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (cursor) params.set("cursor", cursor);
+  const result = await apiFetch<AdminPage<ChavodaEvent>>(`/api/events/admin/list?${params}`, { method: "GET" });
+  return { items: Array.isArray(result.items) ? result.items : [], nextCursor: typeof result.nextCursor === "string" ? result.nextCursor : null };
+}
+
+export async function deleteEvent(id: string): Promise<{ ok: true; id: string }> {
+  return apiFetch<{ ok: true; id: string }>(`/api/events/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
 export async function joinEvent(id: string): Promise<{ ok: true; joined: true; eventId: string; uid: string }> {
   return apiFetch(`/api/events/${encodeURIComponent(id)}/join`, { method: "POST", body: "{}" });
 }
@@ -671,8 +704,14 @@ export async function leaveEvent(id: string): Promise<{ ok: true; joined: false;
   return apiFetch(`/api/events/${encodeURIComponent(id)}/leave`, { method: "POST", body: "{}" });
 }
 
-export async function getEventParticipants(id: string): Promise<EventParticipantsResponse> {
-  return apiFetch(`/api/events/${encodeURIComponent(id)}/participants`, { method: "GET" });
+export async function getEventParticipants(id: string, cursor?: string, limit = 20): Promise<EventParticipantsResponse> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (cursor) params.set("cursor", cursor);
+  return apiFetch(`/api/events/${encodeURIComponent(id)}/participants?${params}`, { method: "GET" });
+}
+
+export async function checkInEvent(id: string): Promise<{ ok: true; checkedIn: true; eventId: string }> {
+  return apiFetch(`/api/events/${encodeURIComponent(id)}/check-in`, { method: "POST", body: "{}" });
 }
 
 export async function getVoiceCategories(): Promise<VoiceCategory[]> {
@@ -712,7 +751,7 @@ export async function discoverUsers(filters: DiscoverFilters = {}): Promise<{ us
   return apiFetch(`/api/users/discover?${query.toString()}`, { method: "GET" });
 }
 
-export async function sendFriendRequest(friendUid: string): Promise<{ ok: true; status: "pending" | "friends"; requestId?: string; idempotent: boolean }> {
+export async function sendFriendRequest(friendUid: string): Promise<{ ok: true; status: "pending" | "friends" | "rejected"; requestId?: string; idempotent: boolean }> {
   return apiFetch(`/api/friends/requests`, {
     method: "POST",
     body: JSON.stringify({ friendUid }),
@@ -727,8 +766,21 @@ export async function rejectFriendRequest(requestId: string): Promise<{ ok: true
   return apiFetch(`/api/friends/requests/${encodeURIComponent(requestId)}/reject`, { method: "POST", body: "{}" });
 }
 
+export async function removeFriend(friendUid: string): Promise<{ ok: true; removedUid: string }> {
+  return apiFetch(`/api/friends/${encodeURIComponent(friendUid)}`, { method: "DELETE" });
+}
+
 export async function getAdminUsers(): Promise<AdminUser[]> {
-  return apiFetch<AdminUser[]>("/api/admin/users", { method: "GET" });
+  const result = await apiFetch<AdminPage<AdminUser>>("/api/admin/users?limit=20", { method: "GET" });
+  return result.items;
+}
+
+export async function getAdminUsersPage(limit = 20, cursor?: string, role?: "admin" | "user"): Promise<AdminPage<AdminUser>> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (cursor) params.set("cursor", cursor);
+  if (role) params.set("role", role);
+  const result = await apiFetch<AdminPage<AdminUser>>(`/api/admin/users?${params}`, { method: "GET" });
+  return { items: Array.isArray(result.items) ? result.items : [], nextCursor: typeof result.nextCursor === "string" ? result.nextCursor : null };
 }
 
 export async function changeAdminUserRole(uid: string, role: "user" | "admin"): Promise<{ ok: true; uid: string; role: "user" | "admin" }> {
@@ -740,7 +792,16 @@ export async function changeAdminUserRole(uid: string, role: "user" | "admin"): 
 
 export async function getAdminAuditLogs(action?: string): Promise<AdminAuditLog[]> {
   const query = action ? `?action=${encodeURIComponent(action)}` : "";
-  return apiFetch<AdminAuditLog[]>(`/api/admin/audit-logs${query}`, { method: "GET" });
+  const result = await apiFetch<AdminPage<AdminAuditLog>>(`/api/admin/audit-logs${query}`, { method: "GET" });
+  return result.items;
+}
+
+export async function getAdminAuditLogsPage(limit = 20, cursor?: string, action?: string): Promise<AdminPage<AdminAuditLog>> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (cursor) params.set("cursor", cursor);
+  if (action) params.set("action", action);
+  const result = await apiFetch<AdminPage<AdminAuditLog>>(`/api/admin/audit-logs?${params}`, { method: "GET" });
+  return { items: Array.isArray(result.items) ? result.items : [], nextCursor: typeof result.nextCursor === "string" ? result.nextCursor : null };
 }
 
 export async function getAdminMetrics(): Promise<Record<string, number | boolean>> {

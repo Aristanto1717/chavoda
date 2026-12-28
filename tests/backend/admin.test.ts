@@ -80,7 +80,8 @@ describe("admin panel backend", () => {
     const users = await request(app).get("/api/admin/users").set("Authorization", "Bearer admin-token");
     const metrics = await request(app).get("/api/admin/metrics").set("Authorization", "Bearer admin-token");
     expect(users.status).toBe(200);
-    expect(users.body).toHaveLength(2);
+    expect(users.body.items).toHaveLength(2);
+    expect(users.body.nextCursor).toBeNull();
     expect(metrics.status).toBe(200);
     expect(metrics.body.requestTotal).toBe(10);
   });
