@@ -124,6 +124,7 @@ export interface CreateRoomInput {
 export interface MatchStatus {
   status: "waiting" | "matched" | "idle";
   roomId?: string;
+  profileIncomplete?: boolean;
 }
 
 export interface ChatThread {
