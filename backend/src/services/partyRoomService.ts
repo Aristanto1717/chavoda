@@ -276,8 +276,12 @@ export async function listRooms(input: {
     if (hasMore || snapshot.docs.length < 100) break;
   }
   const pageRooms = rooms.slice(0, limit);
+  const roomsWithSpeakerCounts = await Promise.all(pageRooms.map(async (room) => {
+    const seats = await roomRef(String(room.id)).collection("seats").where("status", "==", "occupied").get();
+    return { ...room, speakerCount: seats.docs.length };
+  }));
   return {
-    rooms: pageRooms,
+    rooms: roomsWithSpeakerCounts,
     nextCursor: hasMore ? String(pageRooms[pageRooms.length - 1].id) : null
   };
 }
@@ -410,7 +414,7 @@ export async function getRoom(input: { roomId: string; uid: string }): Promise<{
         && ((seat.seatNumber !== 1 && seat.status === "empty" && !locked)
           || (seat.seatNumber === 1 && isOwner)
           || (isOwner && locked)),
-      canLock: canModerate && seat.seatNumber !== 1 && !occupied,
+      canLock: canModerate && seat.seatNumber !== 1,
       canMute: canModerate && occupied && targetMember?.role === "speaker" && targetUid !== input.uid
         && targetUid !== room.hostId,
       canKick: Boolean(canModerate && occupied && targetMember && targetMember.role !== "host"
@@ -563,10 +567,11 @@ export async function leaveRoom(input: { roomId: string; uid: string }): Promise
       transaction.delete(membership);
       for (let index = 0; index < seatSnapshots.length; index += 1) {
         if (seatSnapshots[index].exists && seatSnapshots[index].data()?.userId === input.uid) {
+          const locked = seatSnapshots[index].data()?.locked === true;
           transaction.update(seats[index], {
-            status: "empty",
+            status: locked ? "locked" : "empty",
             micEnabled: false,
-            locked: false,
+            locked,
             userId: FieldValue.delete(),
             userName: FieldValue.delete(),
             joinedAt: FieldValue.delete()

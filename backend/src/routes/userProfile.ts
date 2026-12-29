@@ -19,13 +19,59 @@ function profileResponse(uid: string, data: FirebaseFirestore.DocumentData) {
     username: typeof data.username === "string" ? data.username : "",
     photoURL: typeof data.photoURL === "string" ? data.photoURL : "",
     bio: typeof data.bio === "string" ? data.bio : "",
+    statusMessage: typeof data.statusMessage === "string" ? data.statusMessage : "",
+    interests: Array.isArray(data.interests)
+      ? data.interests.filter((interest: unknown): interest is string => typeof interest === "string").slice(0, 12)
+      : [],
     gender: genderSchema.safeParse(data.gender).success ? data.gender : null,
     birthYear: typeof data.birthYear === "number" ? data.birthYear : null,
+    createdAt: data.createdAt ?? null,
     ageRangePreference: ageRangeSchema.safeParse(data.ageRangePreference).success ? data.ageRangePreference : null,
     genderPreference: genderPreferenceSchema.safeParse(data.genderPreference).success ? data.genderPreference : null,
     isDiscoverable: data.isDiscoverable !== false
   };
 }
+
+function publicProfileResponse(uid: string, data: FirebaseFirestore.DocumentData) {
+  const age = typeof data.birthYear === "number"
+    && Number.isInteger(data.birthYear)
+    && data.birthYear >= 1900
+    && data.birthYear <= currentYear
+    ? currentYear - data.birthYear
+    : null;
+  return {
+    uid,
+    displayName: typeof data.displayName === "string" && data.displayName.trim() ? data.displayName.trim() : "Chavoda User",
+    photoURL: typeof data.photoURL === "string" ? data.photoURL : "",
+    gender: genderSchema.safeParse(data.gender).success ? data.gender : null,
+    age,
+    bio: typeof data.bio === "string" ? data.bio : ""
+  };
+}
+
+router.get("/:uid/public", requireAuth, async (req, res: Response) => {
+  const authedReq = req as AuthedRequest;
+  const uid = typeof req.params.uid === "string" ? req.params.uid.trim() : "";
+  if (!uid || uid.length > 128) {
+    res.status(400).json({ error: "Invalid profile ID", code: "VALIDATION_ERROR" });
+    return;
+  }
+  try {
+    const snapshot = await db.collection("users").doc(uid).get();
+    if (!snapshot.exists) {
+      res.status(404).json({ error: "Public profile not found", code: "PROFILE_NOT_FOUND" });
+      return;
+    }
+    const data = snapshot.data() as FirebaseFirestore.DocumentData;
+    if (uid !== authedReq.user.uid && data.isDiscoverable !== true) {
+      res.status(404).json({ error: "Public profile not found", code: "PROFILE_NOT_FOUND" });
+      return;
+    }
+    res.json(publicProfileResponse(snapshot.id, data));
+  } catch {
+    res.status(500).json({ error: "Unable to retrieve public profile", code: "PROFILE_READ_FAILED" });
+  }
+});
 
 router.get("/me", requireAuth, async (req, res: Response) => {
   const authedReq = req as AuthedRequest;
@@ -51,6 +97,8 @@ const patchSchema = z.object({
   ageRangePreference: ageRangeSchema.nullable().optional(),
   genderPreference: genderPreferenceSchema.nullable().optional(),
   bio: z.string().trim().max(240).optional(),
+  statusMessage: z.string().trim().max(80).optional(),
+  interests: z.array(z.string().trim().min(1).max(24)).max(12).optional(),
   isDiscoverable: z.boolean().optional()
 }).strict().refine((value) => Object.keys(value).length > 0, { message: "At least one profile field is required." });
 

@@ -2,11 +2,15 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { Bell } from "lucide-react";
 import { PageTitle } from "@/components/ui/ChavodaUI";
 import { createChatThread, discoverUsers, getChatThreads, getFriends, type ChatThread, type DiscoverUser, type FriendProfile } from "@/lib/api";
 import LoadingSkeleton from "@/components/ui/LoadingSkeleton";
 import EmptyState from "@/components/ui/EmptyState";
 import ErrorState from "@/components/ui/ErrorState";
+import AvatarInitial from "@/components/ui/AvatarInitial";
+import GenderAgeBadge from "@/components/ui/GenderAgeBadge";
 
 export default function ChatPage() {
   const router = useRouter();
@@ -85,16 +89,27 @@ export default function ChatPage() {
 
   return (
     <>
-      <PageTitle eyebrow="OBROLANMU" title="Pesan" subtitle="Tetap terhubung dengan teman Chavoda." />
+      <header className="chat-page-heading">
+        <PageTitle eyebrow="OBROLANMU" title="Chat" subtitle="Tetap terhubung dengan teman Chavoda." />
+        <Link href="/notifications" className="chat-notifications-link" aria-label="Notifikasi"><Bell size={19} /></Link>
+      </header>
       <div className="section-row"><label className="search-box"><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari percakapan" /></label><button type="button" className="primary-button" onClick={() => setNewChatOpen((open) => !open)}>Percakapan baru</button></div>
+      <div className="chat-filter-tabs" role="tablist" aria-label="Filter percakapan">
+        <button type="button" role="tab" aria-selected="true" className="chat-filter-active">Semua</button>
+        <button type="button" role="tab" disabled title="Status pesan belum dibaca belum tersedia">Belum dibaca</button>
+        <button type="button" role="tab" disabled title="Chat grup belum tersedia">Grup</button>
+      </div>
       {newChatOpen && (
         <section className="pi-form-card" aria-label="Cari pengguna untuk percakapan baru">
           {friends.length > 0 && (
             <div className="leader-list" aria-label="Teman">
               {friends.map((friend) => (
                 <button type="button" className="leader-row" key={friend.uid} onClick={() => void startChat(friend.uid)}>
-                  <span className="profile-avatar avatar-sm avatar-fallback">{friend.displayName.charAt(0).toUpperCase()}</span>
-                  <strong>{friend.displayName}</strong>
+                  <AvatarInitial name={friend.displayName} photoURL={friend.photoURL} className="profile-avatar avatar-sm" />
+                  <span className="discover-user-copy">
+                    <strong>{friend.displayName}</strong>
+                    <GenderAgeBadge gender={friend.gender} age={friend.age} />
+                  </span>
                   <span className="leader-points">Chat teman</span>
                 </button>
               ))}
@@ -114,8 +129,11 @@ export default function ChatPage() {
             <div className="leader-list">
               {users.map((user) => (
                 <button type="button" className="leader-row" key={user.uid} onClick={() => void startChat(user.uid)}>
-                  <span className="profile-avatar avatar-sm avatar-fallback">{user.displayName.charAt(0).toUpperCase()}</span>
-                  <strong>{user.displayName}{user.age === null ? "" : ` · ${user.age}`}</strong>
+                  <AvatarInitial name={user.displayName} photoURL={user.photoURL} className="profile-avatar avatar-sm" />
+                  <span className="discover-user-copy">
+                    <strong>{user.displayName}</strong>
+                    <GenderAgeBadge gender={user.gender} age={user.age} />
+                  </span>
                   <span className="leader-points">Mulai chat</span>
                 </button>
               ))}
@@ -126,12 +144,48 @@ export default function ChatPage() {
       <div className="chat-list">
         {loading ? <LoadingSkeleton count={5} /> : error ? <ErrorState message={error} onRetry={() => void refreshThreads()} /> : visible.length === 0 ? <EmptyState title="Belum ada percakapan" description="Percakapan baru akan muncul di sini." /> : visible.map((thread) => (
           <button key={thread.id} className="chat-item" onClick={() => router.push(`/chat/${thread.id}`)}>
-            <span className="chat-avatar avatar-violet">{(thread.otherUserName ?? "PT").charAt(0).toUpperCase()}</span>
-            <span className="chat-copy"><strong>{thread.otherUserName ?? "Percakapan Chavoda"}</strong><small>{thread.lastMessage || "Belum ada pesan"}</small></span>
-            <span className="chat-meta"><small>{thread.lastMessageAt ? "Terbaru" : ""}</small></span>
+            <span className="chat-avatar-wrap">
+              <AvatarInitial name={thread.otherUserName ?? "Percakapan Chavoda"} photoURL={thread.otherUserPhotoURL} className="chat-avatar avatar-violet" />
+            </span>
+            <span className="chat-copy">
+              <strong>{thread.otherUserName ?? "Percakapan Chavoda"}</strong>
+              <GenderAgeBadge gender={thread.otherUserGender} age={thread.otherUserAge} />
+              <small>{thread.lastMessage || "Belum ada pesan"}</small>
+            </span>
+            <span className="chat-meta"><small>{formatChatTime(thread.lastMessageAt)}</small></span>
           </button>
         ))}
       </div>
     </>
   );
+}
+
+function formatChatTime(value: unknown): string {
+  const date = toDate(value);
+  if (!date) return "";
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const messageDay = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const dayDifference = Math.floor((today.getTime() - messageDay.getTime()) / 86_400_000);
+  if (dayDifference <= 0) return new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit" }).format(date);
+  if (dayDifference === 1) return "Kemarin";
+  if (dayDifference < 7) return new Intl.DateTimeFormat("id-ID", { weekday: "long" }).format(date);
+  return new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short" }).format(date);
+}
+
+function toDate(value: unknown): Date | null {
+  let date: Date | null = null;
+  if (value instanceof Date) date = value;
+  else if (typeof value === "string" || typeof value === "number") date = new Date(value);
+  else if (typeof value === "object" && value !== null) {
+    if ("toDate" in value && typeof value.toDate === "function") {
+      const result: unknown = value.toDate();
+      if (result instanceof Date) date = result;
+    } else {
+      const timestamp = value as { seconds?: unknown; _seconds?: unknown };
+      const seconds = typeof timestamp.seconds === "number" ? timestamp.seconds : timestamp._seconds;
+      if (typeof seconds === "number") date = new Date(seconds * 1000);
+    }
+  }
+  return date && !Number.isNaN(date.getTime()) ? date : null;
 }

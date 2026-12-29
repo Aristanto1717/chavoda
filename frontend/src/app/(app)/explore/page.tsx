@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Plus, Search, Users } from "lucide-react";
+import { LockKeyhole, Plus, Search, Users, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAppServices } from "@/components/layout/AppShell";
 import { PageTitle } from "@/components/ui/ChavodaUI";
 import PartyRoomInviteControl from "@/components/party-rooms/PartyRoomInviteControl";
+import AvatarInitial from "@/components/ui/AvatarInitial";
+import GenderAgeBadge from "@/components/ui/GenderAgeBadge";
 import { ApiError, closePartyRoom, createChatThread, discoverUsers, findRandomPartyRoom, getMyPartyRoom, getVoiceCategories, joinPartyRoom, joinRoom, listPartyRooms, listRooms, sendFriendRequest, type DiscoverUser, type PartyRoom, type PartyRoomCategory, type VoiceCategory, type VoiceRoom } from "@/lib/api";
 
 
@@ -17,6 +19,9 @@ export default function ExplorePage() {
 	const [partyRooms, setPartyRooms] = useState<PartyRoom[]>([]);
 	const [partyRoomCursor, setPartyRoomCursor] = useState<string | null>(null);
 	const [partyRoomsLoading, setPartyRoomsLoading] = useState(true);
+	const [partyRoomTab, setPartyRoomTab] = useState<"for-you" | "popular" | "new" | "category">("for-you");
+	const [partyCategory, setPartyCategory] = useState<PartyRoomCategory | "">("");
+	const [joiningRoomId, setJoiningRoomId] = useState<string | null>(null);
 	const [myPartyRoom, setMyPartyRoom] = useState<PartyRoom | null>(null);
 	const [myPartyRoomLoading, setMyPartyRoomLoading] = useState(true);
 	const [closingMyRoom, setClosingMyRoom] = useState(false);
@@ -87,6 +92,23 @@ export default function ExplorePage() {
 			notify(error instanceof Error ? error.message : "Party Room belum dapat ditutup");
 		} finally {
 			setClosingMyRoom(false);
+		}
+	}
+
+	async function handleJoinPartyRoom(room: PartyRoom) {
+		setJoiningRoomId(room.id);
+		try {
+			await joinPartyRoom(room.id);
+			notify("Berhasil bergabung ke Party Room");
+			router.push(`/rooms/${encodeURIComponent(room.id)}`);
+		} catch (error) {
+			if (error instanceof ApiError && error.code === "ROOM_PASSWORD_REQUIRED") {
+				router.push(`/rooms/${encodeURIComponent(room.id)}`);
+				return;
+			}
+			notify(error instanceof Error ? error.message : "Party Room belum dapat dimasuki");
+		} finally {
+			setJoiningRoomId(null);
 		}
 	}
 
@@ -197,6 +219,12 @@ export default function ExplorePage() {
 		const needle = search.trim().toLowerCase();
 		return !needle || room.name.toLowerCase().includes(needle) || room.topic.toLowerCase().includes(needle);
 	});
+	const visiblePartyRooms = partyRooms
+		.filter((room) => !partyCategory || room.category === partyCategory)
+		.slice()
+		.sort((left, right) => partyRoomTab === "popular"
+			? right.listenerCount - left.listenerCount
+			: 0);
 
 	return (
 		<>
@@ -211,11 +239,23 @@ export default function ExplorePage() {
 					<button className="party-create-link" type="button" onClick={goToCreatePartyRoom}><Plus size={15} /> {myPartyRoom ? "Room Saya" : "Buat Room"}</button>
 				</div>
 				<p className="party-room-intro">Ngobrol bareng dengan hingga 10 kursi mikrofon.</p>
+				<div className="explore-room-tabs" role="tablist" aria-label="Urutkan Party Room">
+					<button type="button" role="tab" aria-selected={partyRoomTab === "for-you"} className={partyRoomTab === "for-you" ? "explore-tab-active" : ""} onClick={() => setPartyRoomTab("for-you")}>Untukmu</button>
+					<button type="button" role="tab" aria-selected={partyRoomTab === "popular"} className={partyRoomTab === "popular" ? "explore-tab-active" : ""} onClick={() => setPartyRoomTab("popular")}>Populer</button>
+					<button type="button" role="tab" aria-selected={partyRoomTab === "new"} className={partyRoomTab === "new" ? "explore-tab-active" : ""} onClick={() => setPartyRoomTab("new")}>Baru</button>
+					<button type="button" role="tab" aria-selected={partyRoomTab === "category"} className={partyRoomTab === "category" ? "explore-tab-active" : ""} onClick={() => setPartyRoomTab("category")}>Kategori</button>
+				</div>
+				{partyRoomTab === "category" && <div className="explore-category-chips" aria-label="Filter kategori Party Room">
+					{(["", "musik", "game", "ngobrol", "edukasi", "lainnya"] as const).map((item) => (
+						<button type="button" key={item || "semua"} className={partyCategory === item ? "explore-chip-active" : ""} onClick={() => setPartyCategory(item)}>{item || "Semua"}</button>
+					))}
+				</div>}
 				{myPartyRoomLoading ? <div className="transaction-state">Memeriksa Room Saya...</div> : myPartyRoom && (
 					<article className="party-room-card explore-my-room">
+						<AvatarInitial name={myPartyRoom.hostName} className="party-room-host-avatar" />
 						<div className="party-room-card-info">
 							<strong>Room Saya · {myPartyRoom.name}</strong>
-							<small>{myPartyRoom.visibility === "locked" ? "🔒 Locked" : "Publik"} · {myPartyRoom.category} · {myPartyRoom.listenerCount} pendengar</small>
+							<small>{myPartyRoom.visibility === "locked" ? "Locked" : "Publik"} · {myPartyRoom.category} · {myPartyRoom.listenerCount} pendengar</small>
 						</div>
 						<div className="party-room-card-actions">
 							<Link href={`/rooms/${encodeURIComponent(myPartyRoom.id)}`}>Buka</Link>
@@ -224,11 +264,36 @@ export default function ExplorePage() {
 						{myPartyRoom.visibility === "locked" && <PartyRoomInviteControl roomId={myPartyRoom.id} />}
 					</article>
 				)}
-				<div className="party-random-toolbar">
-					<button className="room-leave-button" type="button" onClick={() => setRandomOpen((open) => !open)}>Room Acak</button>
+				<div className="party-room-list">
+					{partyRoomsLoading && partyRooms.length === 0 ? <div className="transaction-state">Memuat party room...</div>
+						: visiblePartyRooms.length === 0 ? <div className="empty-state"><strong>Belum ada party room</strong><small>{partyCategory ? "Coba kategori lain atau buat room baru." : "Buat room publik pertama untuk mulai ngobrol."}</small></div>
+							: visiblePartyRooms.map((room) => (
+								<article className="party-room-card party-room-discovery-card" key={room.id}>
+									<AvatarInitial name={room.hostName} className="party-room-host-avatar" />
+									<div className="party-room-card-info">
+										<strong>{room.name}</strong>
+										<small>oleh {room.hostName}</small>
+										<div className="party-room-card-meta">
+											<span className="party-room-category-tag">{room.category}</span>
+											<span className={room.visibility === "locked" ? "party-room-visibility-locked" : "party-room-visibility-public"}>
+												{room.visibility === "locked" ? <><LockKeyhole size={11} /> Locked</> : room.type === "password" ? "Password" : "Publik"}
+											</span>
+											<span>{room.speakerCount !== undefined ? `${room.speakerCount} speaker` : `${room.seatCount} kursi`} · {room.listenerCount} pendengar</span>
+										</div>
+										{room.description && <small className="party-room-description">{room.description}</small>}
+									</div>
+									<button type="button" className="party-room-join-button" disabled={joiningRoomId === room.id} onClick={() => void handleJoinPartyRoom(room)}>
+										{joiningRoomId === room.id ? "Masuk..." : "Join"}
+									</button>
+								</article>
+							))}
 				</div>
-				{randomOpen && <section className="party-random-filters" aria-label="Filter Room Acak">
-					<p>Pilih room publik dengan rentang umur host dan jumlah speaker. Password room tidak masuk pencarian otomatis.</p>
+				{partyRoomCursor && <button className="room-leave-button" type="button" disabled={partyRoomsLoading} onClick={() => void loadMorePartyRooms()}>{partyRoomsLoading ? "Memuat..." : "Muat party room lainnya"}</button>}
+				<button className="explore-random-fab" type="button" aria-label="Buka filter Room Acak" onClick={() => setRandomOpen(true)}><Plus size={22} /><span>Acak</span></button>
+				{randomOpen && <div className="explore-modal-backdrop" role="presentation" onClick={() => setRandomOpen(false)}>
+					<section className="party-random-filters explore-random-modal" role="dialog" aria-modal="true" aria-labelledby="random-room-title" onClick={(event) => event.stopPropagation()}>
+						<div className="explore-modal-heading"><strong id="random-room-title">Room Acak</strong><button type="button" aria-label="Tutup filter" onClick={() => setRandomOpen(false)}><X size={18} /></button></div>
+						<p>Pilih room publik berdasarkan kategori, rentang umur host, dan jumlah speaker.</p>
 					<label>Kategori
 						<select value={randomCategory} onChange={(event) => setRandomCategory(event.target.value as PartyRoomCategory | "")}>
 							<option value="">Semua kategori</option><option value="musik">Musik</option><option value="game">Game</option><option value="ngobrol">Ngobrol</option><option value="edukasi">Edukasi</option><option value="lainnya">Lainnya</option>
@@ -242,23 +307,9 @@ export default function ExplorePage() {
 						<label>Speaker min<input type="number" min="1" max="10" value={randomMinSpeakers} onChange={(event) => setRandomMinSpeakers(event.target.value)} /></label>
 						<label>Speaker maks<input type="number" min="1" max="10" value={randomMaxSpeakers} onChange={(event) => setRandomMaxSpeakers(event.target.value)} /></label>
 					</div>
-					<button type="button" disabled={randomLoading} onClick={() => void startRandomPartyRoom()}>{randomLoading ? "Mencari..." : "Cari & masuk Room Acak"}</button>
-				</section>}
-				<div className="party-room-list">
-					{partyRoomsLoading && partyRooms.length === 0 ? <div className="transaction-state">Memuat party room...</div>
-						: partyRooms.length === 0 ? <div className="empty-state"><strong>Belum ada party room</strong><small>Buat room publik pertama untuk mulai ngobrol.</small></div>
-							: partyRooms.map((room) => (
-								<article className="party-room-card" key={room.id}>
-									<div className="party-room-card-info">
-										<strong>{room.name}</strong>
-										<small>{room.description || room.category}</small>
-										<span>{room.category} · {room.listenerCount} pendengar · 10 kursi</span>
-									</div>
-									<Link href={`/rooms/${encodeURIComponent(room.id)}`}>Buka</Link>
-								</article>
-							))}
-				</div>
-				{partyRoomCursor && <button className="room-leave-button" type="button" disabled={partyRoomsLoading} onClick={() => void loadMorePartyRooms()}>{partyRoomsLoading ? "Memuat..." : "Muat party room lainnya"}</button>}
+						<button type="button" disabled={randomLoading} onClick={() => void startRandomPartyRoom()}>{randomLoading ? "Mencari..." : "Cari & masuk Room Acak"}</button>
+					</section>
+				</div>}
 			</section>
 			<label className="search-box"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari room atau topik" /></label>
 			<div className="filter-row"><button className={category === undefined ? "filter-active" : ""} onClick={() => { setCategory(undefined); void refreshRooms(undefined); }}>Semua</button>{categories.map((item) => <button key={item} className={category === item ? "filter-active" : ""} onClick={() => { setCategory(item); void refreshRooms(item); }}>{item}</button>)}</div>
@@ -273,7 +324,7 @@ export default function ExplorePage() {
 				<span aria-hidden="true">›</span>
 			</button>
 			<div className="section-row">
-				<h2>Room yang lagi ramai</h2>
+				<h2>Voice Room</h2>
 			</div>
 			<div className="room-list room-list-large">
 				{loading ? <div className="transaction-state">Memuat room...</div> : visibleRooms.length === 0 ? <div className="empty-state"><strong>Belum ada room</strong><small>Buat room pertama untuk mulai ngobrol.</small></div> : visibleRooms.map((room) => <article className="voice-room-card" key={room.id}><div><strong>{room.name}</strong><small>{room.topic}</small><em className="room-category-tag">{room.category}</em></div><span><Users size={13} /> {room.listenerCount}</span><button type="button" onClick={() => void handleJoin(room)}>Masuk</button></article>)}
@@ -291,8 +342,12 @@ export default function ExplorePage() {
 				{discoverLoading && <div className="transaction-state">Mencari pengguna...</div>}
 				{discoveredUsers.length > 0 && <div className="leader-list">
 					{discoveredUsers.map((profile) => <article className="leader-row discover-user-row" key={profile.uid}>
-						<span className="profile-avatar avatar-sm avatar-fallback">{profile.displayName.charAt(0).toUpperCase()}</span>
-						<span><strong>{profile.displayName}{profile.age === null ? "" : ` · ${profile.age}`}</strong><small>{profile.gender ?? "Gender belum diisi"}{profile.bio ? ` · ${profile.bio}` : ""}</small></span>
+						<AvatarInitial name={profile.displayName} photoURL={profile.photoURL} className="profile-avatar avatar-sm" />
+						<span className="discover-user-copy">
+							<strong>{profile.displayName}</strong>
+							<GenderAgeBadge gender={profile.gender} age={profile.age} />
+							<small>{profile.bio || " "}</small>
+						</span>
 						<button type="button" onClick={() => void handleStartChat(profile)}>Chat</button>
 						<button type="button" onClick={() => void handleAddFriend(profile)}>Tambah</button>
 					</article>)}

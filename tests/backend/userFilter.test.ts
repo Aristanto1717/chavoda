@@ -181,6 +181,8 @@ describe("user profile and discovery filters", () => {
       ageRangePreference: { min: 20, max: 35 },
       genderPreference: "male",
       bio: "Suka musik",
+      statusMessage: "😊 Lagi santai",
+      interests: ["Musik", "Humoris"],
       isDiscoverable: false
     });
     expect(updated.status).toBe(200);
@@ -190,9 +192,27 @@ describe("user profile and discovery filters", () => {
       birthYear: 1998,
       ageRangePreference: { min: 20, max: 35 },
       genderPreference: "male",
+      statusMessage: "😊 Lagi santai",
+      interests: ["Musik", "Humoris"],
       isDiscoverable: false
     });
     expect(updated.body).not.toHaveProperty("email");
+  });
+
+  it("validates status and interest limits", async () => {
+    const invalidStatus = await request(app)
+      .patch("/api/user/me")
+      .set("Authorization", "Bearer viewer")
+      .send({ statusMessage: "x".repeat(81) });
+    const invalidInterest = await request(app)
+      .patch("/api/user/me")
+      .set("Authorization", "Bearer viewer")
+      .send({ interests: ["x".repeat(25)] });
+    const tooManyInterests = await request(app)
+      .patch("/api/user/me")
+      .set("Authorization", "Bearer viewer")
+      .send({ interests: Array.from({ length: 13 }, (_, index) => `Minat${index}`) });
+    expect([invalidStatus.status, invalidInterest.status, tooManyInterests.status]).toEqual([400, 400, 400]);
   });
 
   it("filters discover results by gender and age without exposing email", async () => {
@@ -206,6 +226,36 @@ describe("user profile and discovery filters", () => {
     expect(response.status).toBe(200);
     expect(response.body.users).toEqual([expect.objectContaining({ uid: "male-25", displayName: "Raka", gender: "male", age: 25 })]);
     expect(response.body.users[0]).not.toHaveProperty("email");
+  });
+
+  it("returns only safe public profile fields and hides non-discoverable users", async () => {
+    const currentYear = new Date().getFullYear();
+    state.users.set("public-user", {
+      displayName: "Raka",
+      photoURL: "https://example.test/avatar.png",
+      bio: "Suka musik",
+      gender: "male",
+      birthYear: currentYear - 25,
+      ageRangePreference: { min: 20, max: 35 },
+      genderPreference: "female",
+      email: "private@example.test",
+      isDiscoverable: true
+    });
+    state.users.set("hidden-user", { displayName: "Hidden", isDiscoverable: false, email: "private@example.test" });
+
+    const profile = await request(app)
+      .get("/api/user/public-user/public")
+      .set("Authorization", "Bearer viewer");
+    const hidden = await request(app)
+      .get("/api/user/hidden-user/public")
+      .set("Authorization", "Bearer viewer");
+
+    expect(profile.status).toBe(200);
+    expect(profile.body).toMatchObject({ uid: "public-user", displayName: "Raka", gender: "male", age: 25, bio: "Suka musik" });
+    expect(profile.body).not.toHaveProperty("email");
+    expect(profile.body).not.toHaveProperty("birthYear");
+    expect(profile.body).not.toHaveProperty("genderPreference");
+    expect(hidden.status).toBe(404);
   });
 
   it("pairs only candidates matching both users' gender and age preferences", async () => {

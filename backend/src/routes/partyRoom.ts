@@ -109,6 +109,7 @@ type ModerationAction =
   | "approve"
   | "reject"
   | "appoint_moderator"
+  | "remove_moderator"
   | "accept_invite"
   | "decline_invite"
   | "revoke_invite";
@@ -315,14 +316,15 @@ router.get("/invites/me", requireAuth, async (req, res: Response) => {
   }
 });
 
-router.get("/random", requireAuth, async (req, res: Response) => {
+const randomRoomHandler = async (req: Request, res: Response) => {
+  const filters = req.method === "POST" ? req.body : req.query;
   const parsed = z.object({
     category: z.enum(roomCategories).optional(),
     minAge: z.coerce.number().int().min(13).max(100).optional(),
     maxAge: z.coerce.number().int().min(13).max(100).optional(),
     minSpeakers: z.coerce.number().int().min(1).max(SEAT_COUNT).optional(),
     maxSpeakers: z.coerce.number().int().min(1).max(SEAT_COUNT).optional()
-  }).strict().safeParse(req.query);
+  }).strict().safeParse(filters);
   if (!parsed.success || (
     parsed.data.minAge !== undefined && parsed.data.maxAge !== undefined && parsed.data.minAge > parsed.data.maxAge
   ) || (
@@ -336,7 +338,10 @@ router.get("/random", requireAuth, async (req, res: Response) => {
   } catch (error) {
     readError(error, "Unable to find a random party room.", res);
   }
-});
+};
+
+router.get("/random", requireAuth, randomRoomHandler);
+router.post("/random", requireAuth, randomRoomHandler);
 
 router.get("/:id", requireAuth, async (req, res: Response) => {
   try {
@@ -826,7 +831,7 @@ router.post("/:id/seats/:seatNumber/lock", requireAuth, async (req, res: Respons
     const id = routeId(req, "id");
     const seatNumber = parseSeatNumber(routeId(req, "seatNumber"));
     const actorUid = uidOf(req as AuthedRequest);
-    await db.runTransaction(async (transaction) => {
+    const status = await db.runTransaction(async (transaction) => {
       const [roomSnapshot, actorSnapshot, seatSnapshot] = await Promise.all([
         transaction.get(roomRef(id)),
         transaction.get(memberRef(id, actorUid)),
@@ -837,11 +842,11 @@ router.post("/:id/seats/:seatNumber/lock", requireAuth, async (req, res: Respons
       if (!seatSnapshot.exists) throw new RouteError("Seat not found.", 404);
       const seat = seatSnapshot.data() as FirebaseFirestore.DocumentData;
       if (seatNumber === 1 && parsed.data.locked) throw new RouteError("The host seat cannot be locked.", 400);
-      if (seat.status === "occupied") throw new RouteError("An occupied seat cannot be locked.", 400);
+      const occupied = seat.status === "occupied";
       transaction.update(seatRef(id, seatNumber), {
-        status: parsed.data.locked ? "locked" : "empty",
+        status: occupied ? "occupied" : parsed.data.locked ? "locked" : "empty",
         locked: parsed.data.locked,
-        micEnabled: false
+        ...(occupied ? {} : { micEnabled: false })
       });
       addModerationAudit(
         transaction,
@@ -852,8 +857,9 @@ router.post("/:id/seats/:seatNumber/lock", requireAuth, async (req, res: Respons
         `${id}:${seatNumber}`,
         { roomId: id, seatNumber, locked: parsed.data.locked }
       );
+      return occupied ? "occupied" : parsed.data.locked ? "locked" : "empty";
     });
-    res.json({ ok: true, seatNumber, status: parsed.data.locked ? "locked" : "empty" });
+    res.json({ ok: true, seatNumber, status });
   } catch (error) {
     readError(error, "Unable to update microphone seat.", res);
   }
@@ -978,9 +984,11 @@ router.post("/:id/members/:uid/kick", requireAuth, async (req, res: Response) =>
       for (let index = 0; index < seatSnapshots.length; index += 1) {
         const seat = seatSnapshots[index];
         if (seat.exists && seat.data()?.userId === targetUid) {
+          const locked = seat.data()?.locked === true;
           transaction.update(seats[index], {
-            status: "empty",
+            status: locked ? "locked" : "empty",
             micEnabled: false,
+            locked,
             userId: FieldValue.delete(),
             userName: FieldValue.delete(),
             joinedAt: FieldValue.delete()
@@ -1055,6 +1063,65 @@ router.post("/:id/moderators", requireAuth, async (req, res: Response) => {
     res.json({ ok: true, uid: targetUid, role: "moderator" });
   } catch (error) {
     readError(error, "Unable to appoint moderator.", res);
+  }
+});
+
+router.delete("/:id/moderators/:uid", requireAuth, async (req, res: Response) => {
+  try {
+    const id = routeId(req, "id");
+    const actorUid = uidOf(req as AuthedRequest);
+    const targetUid = routeId(req, "uid");
+    const role = await db.runTransaction(async (transaction) => {
+      const seatReferences = Array.from({ length: 10 }, (_, index) =>
+        roomRef(id).collection("seats").doc(String(index + 1))
+      );
+      const [roomSnapshot, actorSnapshot, targetSnapshot, ...seatSnapshots] = await Promise.all([
+        transaction.get(roomRef(id)),
+        transaction.get(memberRef(id, actorUid)),
+        transaction.get(memberRef(id, targetUid)),
+        ...seatReferences.map((reference) => transaction.get(reference))
+      ]);
+      if (!roomSnapshot.exists) throw new RouteError("Party room not found.", 404);
+      const room = roomSnapshot.data() as FirebaseFirestore.DocumentData;
+      if (room.hostId !== actorUid || actorSnapshot.data()?.role !== "host") {
+        throw new RouteError("Only the room host can remove moderators.", 403);
+      }
+      if (!targetSnapshot.exists) throw new RouteError("Room member not found.", 404);
+      if (targetUid === actorUid || targetUid === room.hostId) {
+        throw new RouteError("The host cannot be removed as a moderator.", 400);
+      }
+      const target = targetSnapshot.data() as FirebaseFirestore.DocumentData;
+      if (target.role !== "moderator") {
+        throw new RouteError("Target is not a moderator.", 400);
+      }
+      const isSeated = seatSnapshots.some((seat) => seat.exists && seat.data()?.userId === targetUid);
+      const nextRole = isSeated ? "speaker" : "listener";
+      transaction.update(memberRef(id, targetUid), {
+        role: nextRole,
+        actingHost: false,
+        appointedBy: FieldValue.delete(),
+        appointedAt: FieldValue.delete()
+      });
+      if (room.actingHostUid === targetUid) {
+        transaction.update(roomRef(id), {
+          actingHostUid: FieldValue.delete(),
+          updatedAt: FieldValue.serverTimestamp()
+        });
+      }
+      addModerationAudit(
+        transaction,
+        req as RequestContext,
+        actorUid,
+        "remove_moderator",
+        "party_room_member",
+        targetUid,
+        { roomId: id }
+      );
+      return nextRole;
+    });
+    res.json({ ok: true, uid: targetUid, role });
+  } catch (error) {
+    readError(error, "Unable to remove moderator.", res);
   }
 });
 

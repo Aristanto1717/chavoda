@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { MessageCircle, Send } from "lucide-react";
+import { Gift, MessageCircle, Send, SmilePlus } from "lucide-react";
 import { getPartyRoomMessages, sendPartyRoomMessage, type PartyRoomMessage } from "@/lib/api";
 import { useAppServices } from "@/components/layout/AppShell";
 
@@ -33,6 +33,7 @@ export default function RoomChat({ roomId, isMember, isLive, currentUid, onOpenG
   const [sending, setSending] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [error, setError] = useState("");
+  const [reactionsOpen, setReactionsOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const skipNextAutoScrollRef = useRef(false);
 
@@ -170,6 +171,14 @@ export default function RoomChat({ roomId, isMember, isLive, currentUid, onOpenG
             <div ref={bottomRef} />
           </div>
           {error && <p className="room-ui-chat-error" role="status">{error}</p>}
+          {reactionsOpen && <div className="room-ui-reaction-picker" aria-label="Pilih reaksi">
+            {["❤️", "😂", "👏", "🔥", "🎉", "😊"].map((reaction) => (
+              <button key={reaction} type="button" aria-label={`Tambahkan ${reaction}`} onClick={() => {
+                setText((current) => `${current}${reaction}`.slice(0, 500));
+                setReactionsOpen(false);
+              }}>{reaction}</button>
+            ))}
+          </div>}
           <form className="room-ui-chat-form" onSubmit={handleSubmit}>
             <label className="sr-only" htmlFor="party-room-message">Ketik pesan room</label>
             <input
@@ -180,6 +189,12 @@ export default function RoomChat({ roomId, isMember, isLive, currentUid, onOpenG
               onChange={(event) => setText(event.target.value)}
               placeholder={isLive ? "Ketik pesan..." : "Room sudah ditutup"}
             />
+            <button type="button" disabled={!isLive || sending} aria-label="Pilih reaksi" onClick={() => setReactionsOpen((open) => !open)}>
+              <SmilePlus size={17} />
+            </button>
+            <button type="button" disabled={!isLive || sending} aria-label="Buka hadiah" onClick={onOpenGifts}>
+              <Gift size={16} />
+            </button>
             <button type="submit" disabled={!text.trim() || sending || !isLive} aria-label="Kirim pesan">
               <Send size={17} />
             </button>

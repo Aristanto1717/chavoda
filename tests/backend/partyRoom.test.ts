@@ -716,6 +716,28 @@ describe("party rooms", () => {
       .toEqual([403, 403, 403, 403, 403]);
   });
 
+  it("allows only the host to remove a moderator and preserves the member's speaker state", async () => {
+    const created = await createRoom();
+    await join(created.body.id, "moderator");
+    await takeSeat(created.body.id, "moderator", 2);
+    await request(app)
+      .post(`/api/party-rooms/${created.body.id}/moderators`)
+      .set(asUser("host"))
+      .send({ uid: "moderator" });
+
+    const denied = await request(app)
+      .delete(`/api/party-rooms/${created.body.id}/moderators/moderator`)
+      .set(asUser("moderator"));
+    expect(denied.status).toBe(403);
+
+    const removed = await request(app)
+      .delete(`/api/party-rooms/${created.body.id}/moderators/moderator`)
+      .set(asUser("host"));
+    expect(removed.status).toBe(200);
+    expect(removed.body.role).toBe("speaker");
+    expect(state.documents.get(`rooms/${created.body.id}/members/moderator`)?.role).toBe("speaker");
+  });
+
   it("writes audit entries for approve, reject, mute, lock, kick, and moderator appointment", async () => {
     const created = await createRoom();
     expect((await queueMic(created.body.id, "speaker", 2)).status).toBe(201);
@@ -732,6 +754,9 @@ describe("party rooms", () => {
       .post(`/api/party-rooms/${created.body.id}/moderators`)
       .set(asUser("host"))
       .send({ uid: "speaker" });
+    await request(app)
+      .delete(`/api/party-rooms/${created.body.id}/moderators/speaker`)
+      .set(asUser("host"));
     await request(app)
       .post(`/api/party-rooms/${created.body.id}/members/speaker/kick`)
       .set(asUser("host"))
@@ -752,7 +777,8 @@ describe("party rooms", () => {
       "mute_other",
       "lock",
       "kick",
-      "appoint_moderator"
+      "appoint_moderator",
+      "remove_moderator"
     ]));
   });
 
@@ -767,6 +793,34 @@ describe("party rooms", () => {
     expect((await approve(created.body.id, "speaker")).body.seatNumber).toBe(3);
     const detail = await request(app).get(`/api/party-rooms/${created.body.id}`).set(asUser("host"));
     expect(detail.body.seats[1].status).toBe("locked");
+  });
+
+  it("locks an occupied seat for future use and preserves the lock after its speaker leaves", async () => {
+    const created = await createRoom();
+    await join(created.body.id, "speaker");
+    expect((await takeSeat(created.body.id, "speaker", 2)).status).toBe(200);
+    await join(created.body.id, "listener");
+
+    const locked = await request(app)
+      .post(`/api/party-rooms/${created.body.id}/seats/2/lock`)
+      .set(asUser("host"))
+      .send({ locked: true });
+    expect(locked.status).toBe(200);
+    expect(locked.body.status).toBe("occupied");
+    expect((await request(app).get(`/api/party-rooms/${created.body.id}`).set(asUser("host"))).body.seats[1])
+      .toMatchObject({ status: "occupied", locked: true, userId: "speaker" });
+
+    await request(app).post(`/api/party-rooms/${created.body.id}/leave`).set(asUser("speaker")).send();
+    const detailAfterLeave = await request(app).get(`/api/party-rooms/${created.body.id}`).set(asUser("host"));
+    expect(detailAfterLeave.body.seats[1]).toMatchObject({ status: "locked", locked: true });
+    expect((await takeSeat(created.body.id, "listener", 2)).status).toBe(403);
+
+    const unlocked = await request(app)
+      .post(`/api/party-rooms/${created.body.id}/seats/2/lock`)
+      .set(asUser("host"))
+      .send({ locked: false });
+    expect(unlocked.status).toBe(200);
+    expect(unlocked.body.status).toBe("empty");
   });
 
   it("requires and verifies password-room passwords without exposing the hash", async () => {
@@ -789,6 +843,7 @@ describe("party rooms", () => {
     const response = await request(app).get("/api/party-rooms").set(asUser("visitor"));
     expect(response.status).toBe(200);
     expect(response.body.rooms.map((room: { id: string }) => room.id)).toEqual([publicRoom.body.roomId]);
+    expect(response.body.rooms[0].speakerCount).toBe(1);
   });
 
   it("defaults rooms without visibility to public, excludes the caller's room, and exposes Room Saya", async () => {
@@ -905,8 +960,9 @@ describe("party rooms", () => {
     await createRoom("self", { category: "game" });
 
     const result = await request(app)
-      .get("/api/party-rooms/random?category=game&minAge=29&maxAge=31&minSpeakers=2&maxSpeakers=2")
-      .set(asUser("self"));
+      .post("/api/party-rooms/random")
+      .set(asUser("self"))
+      .send({ category: "game", minAge: 29, maxAge: 31, minSpeakers: 2, maxSpeakers: 2 });
     expect(result.status).toBe(200);
     expect(result.body.roomId).toBe(eligibleRoom.body.roomId);
     const noMatches = await request(app)

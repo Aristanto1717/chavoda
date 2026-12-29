@@ -1,6 +1,6 @@
 "use client";
 
-import { Gift, Hand, LogOut, Mic, MicOff, MoreHorizontal } from "lucide-react";
+import { Gift, Hand, LogOut, Mic, MicOff, MoreHorizontal, Smile } from "lucide-react";
 import type { ReactNode } from "react";
 
 interface RoomControlsProps {
@@ -14,7 +14,6 @@ interface RoomControlsProps {
   requestPending: boolean;
   busy: boolean;
   moreOpen: boolean;
-  moreContent: ReactNode;
   muteOpen: boolean;
   muteContent: ReactNode;
   onToggleMore: () => void;
@@ -22,6 +21,7 @@ interface RoomControlsProps {
   onToggleMic: () => void;
   onRaiseHand: () => void;
   onOpenGifts: () => void;
+  onReaction: () => void;
   onLeave: () => void;
 }
 
@@ -36,7 +36,6 @@ export default function RoomControls({
   requestPending,
   busy,
   moreOpen,
-  moreContent,
   muteOpen,
   muteContent,
   onToggleMore,
@@ -44,25 +43,15 @@ export default function RoomControls({
   onToggleMic,
   onRaiseHand,
   onOpenGifts,
+  onReaction,
   onLeave
 }: RoomControlsProps) {
   if (!isMember) return null;
 
   return (
     <footer className="room-ui-controls">
-      {moreOpen && <div className="room-ui-more-panel">{moreContent}</div>}
       {muteOpen && <div className="room-ui-more-panel" aria-label="Kontrol mute speaker">{muteContent}</div>}
       <div className="room-ui-control-list">
-        <button
-          type="button"
-          className="room-ui-control"
-          disabled={!isLive || !canUseMic || busy}
-          title={!canUseMic ? "Minta kursi dulu" : undefined}
-          aria-pressed={micEnabled}
-          onClick={onToggleMic}
-        >
-          <span>{micEnabled ? <Mic size={21} /> : <MicOff size={21} />}</span><small>{micEnabled ? "Mic Aktif" : "Mic Mati"}</small>
-        </button>
         <button
           type="button"
           className="room-ui-control"
@@ -76,16 +65,29 @@ export default function RoomControls({
         <button
           type="button"
           className="room-ui-control"
+          disabled={!isLive || !canUseMic || busy}
+          title={!canUseMic ? "Minta kursi dulu" : undefined}
+          aria-pressed={micEnabled}
+          onClick={onToggleMic}
+        >
+          <span>{micEnabled ? <Mic size={21} /> : <MicOff size={21} />}</span><small>{micEnabled ? "Mic Aktif" : "Mic Mati"}</small>
+        </button>
+        <button
+          type="button"
+          className="room-ui-control"
           disabled={!isLive || (!canRaiseHand && !canTakeSeat) || (requestPending && !canTakeSeat) || busy}
           onClick={onRaiseHand}
           title={canTakeSeat ? "Ambil kursi mikrofon yang tersedia" : !canRaiseHand ? "Hanya listener dapat mengangkat tangan" : undefined}
         >
           <span><Hand size={21} /></span><small>{canTakeSeat ? "Ambil Kursi" : requestPending ? "Menunggu" : "Angkat Tangan"}</small>
         </button>
-        <button type="button" className="room-ui-control" onClick={onOpenGifts}>
+        <button type="button" className="room-ui-control" disabled={!isLive || busy} onClick={onOpenGifts}>
           <span><Gift size={21} /></span><small>Hadiah</small>
         </button>
-        <button type="button" className="room-ui-control" aria-expanded={moreOpen} onClick={onToggleMore}>
+        <button type="button" className="room-ui-control" disabled={!isLive || busy} onClick={onReaction}>
+          <span><Smile size={21} /></span><small>Reaksi</small>
+        </button>
+        <button type="button" className="room-ui-control" aria-expanded={moreOpen} aria-haspopup="dialog" onClick={onToggleMore}>
           <span><MoreHorizontal size={21} /></span><small>Lainnya</small>
         </button>
         <button type="button" className="room-ui-exit" disabled={busy} onClick={onLeave}>

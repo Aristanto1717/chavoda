@@ -3,7 +3,7 @@
 import { Bell, ChevronRight, Mic2 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import BottomNav from "./BottomNav";
 import { useAuth } from "@/context/AuthContext";
 import {
@@ -20,6 +20,49 @@ interface RoomSession {
   roomId: string;
   detail: PartyRoomDetail;
   minimized: boolean;
+}
+
+interface BubblePosition {
+  x: number;
+  y: number;
+}
+
+const BUBBLE_STORAGE_KEY = "chavoda-party-room-bubble-position";
+const BUBBLE_SIZE = 80;
+
+function clampBubblePosition(position: BubblePosition): BubblePosition {
+  return {
+    x: Math.max(8, Math.min(position.x, window.innerWidth - BUBBLE_SIZE - 8)),
+    y: Math.max(8, Math.min(position.y, window.innerHeight - BUBBLE_SIZE - 8))
+  };
+}
+
+function getInitialBubblePosition(): BubblePosition | null {
+  if (typeof window === "undefined") return null;
+  const defaultPosition = clampBubblePosition({
+    x: window.innerWidth - BUBBLE_SIZE - 18,
+    y: window.innerHeight - BUBBLE_SIZE - 102
+  });
+  try {
+    const saved = window.localStorage.getItem(BUBBLE_STORAGE_KEY);
+    if (!saved) return defaultPosition;
+    const parsed: unknown = JSON.parse(saved);
+    if (
+      typeof parsed === "object"
+      && parsed !== null
+      && "x" in parsed
+      && "y" in parsed
+      && typeof parsed.x === "number"
+      && typeof parsed.y === "number"
+      && Number.isFinite(parsed.x)
+      && Number.isFinite(parsed.y)
+    ) {
+      return clampBubblePosition({ x: parsed.x, y: parsed.y });
+    }
+  } catch {
+    return defaultPosition;
+  }
+  return defaultPosition;
 }
 
 interface AppServices {
@@ -61,13 +104,32 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const [roomSession, setRoomSession] = useState<RoomSession | null>(null);
   const [roomSyncError, setRoomSyncError] = useState("");
   const [miniRoomBusy, setMiniRoomBusy] = useState(false);
+  const [bubblePosition, setBubblePosition] = useState<BubblePosition | null>(getInitialBubblePosition);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const roomSessionRef = useRef(roomSession);
   const roomRefreshInFlight = useRef(false);
+  const bubbleDragRef = useRef<{ pointerId: number; startX: number; startY: number; originX: number; originY: number } | null>(null);
+  const bubbleDidDragRef = useRef(false);
+  const suppressBubbleClickRef = useRef(false);
 
   useEffect(() => {
     roomSessionRef.current = roomSession;
   }, [roomSession]);
+
+  useEffect(() => {
+    const onResize = () => setBubblePosition((position) => position ? clampBubblePosition(position) : getInitialBubblePosition());
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  useEffect(() => {
+    if (!bubblePosition) return;
+    try {
+      window.localStorage.setItem(BUBBLE_STORAGE_KEY, JSON.stringify(bubblePosition));
+    } catch {
+      // Keep the bubble usable when browser storage is disabled.
+    }
+  }, [bubblePosition]);
 
   const notify = useCallback((message: string) => {
     setToast(message);
@@ -196,6 +258,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const walletLoading = Boolean(user && walletResult?.uid !== user.uid);
   const leaveMiniRoom = async () => {
     if (!roomSession || miniRoomBusy) return;
+    if (!window.confirm("Keluar dari party room?")) return;
     setMiniRoomBusy(true);
     try {
       await leavePartyRoom(roomSession.roomId);
@@ -205,6 +268,42 @@ export default function AppShell({ children }: { children: ReactNode }) {
       notify(error instanceof Error ? error.message : "Gagal keluar room");
     } finally {
       setMiniRoomBusy(false);
+    }
+  };
+
+  const handleBubblePointerDown = (event: ReactPointerEvent<HTMLElement>) => {
+    if (event.button !== 0 || (event.target instanceof Element && event.target.closest(".room-mini-player-leave"))) return;
+    const position = bubblePosition ?? clampBubblePosition({
+      x: window.innerWidth - BUBBLE_SIZE - 18,
+      y: window.innerHeight - BUBBLE_SIZE - 102
+    });
+    bubbleDragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: position.x,
+      originY: position.y
+    };
+    bubbleDidDragRef.current = false;
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const handleBubblePointerMove = (event: ReactPointerEvent<HTMLElement>) => {
+    const drag = bubbleDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const deltaX = event.clientX - drag.startX;
+    const deltaY = event.clientY - drag.startY;
+    if (Math.abs(deltaX) > 4 || Math.abs(deltaY) > 4) bubbleDidDragRef.current = true;
+    setBubblePosition(clampBubblePosition({ x: drag.originX + deltaX, y: drag.originY + deltaY }));
+  };
+
+  const handleBubblePointerUp = (event: ReactPointerEvent<HTMLElement>) => {
+    if (bubbleDragRef.current?.pointerId !== event.pointerId) return;
+    bubbleDragRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    if (bubbleDidDragRef.current) {
+      suppressBubbleClickRef.current = true;
+      window.setTimeout(() => { suppressBubbleClickRef.current = false; }, 0);
     }
   };
 
@@ -246,23 +345,44 @@ export default function AppShell({ children }: { children: ReactNode }) {
           {!isPartyRoomPage && <BottomNav />}
         </div>
         {roomSession?.minimized && !isPartyRoomPage && (
-          <aside className="room-mini-player" aria-label="Party Room diminimalkan">
-            <div className="room-mini-player-info">
-              <span className="room-mini-player-live"><i /> LIVE</span>
-              <strong title={roomSession.detail.room.name}>{roomSession.detail.room.name}</strong>
-              <small>
-                {roomSession.detail.seats.filter((seat) => seat.status === "occupied").length} speaker
-                {" · "}{roomSession.detail.room.listenerCount} listener
-                {roomSyncError && " · Sinkronisasi tertunda"}
-              </small>
-            </div>
-            <button type="button" disabled={miniRoomBusy} onClick={() => {
-              restoreRoomSession();
-              router.push(`/rooms/${encodeURIComponent(roomSession.roomId)}`);
-            }}>Kembali</button>
-            <button type="button" className="room-mini-player-leave" disabled={miniRoomBusy} onClick={() => void leaveMiniRoom()}>
-              Keluar
+          <aside
+            className="room-mini-player-bubble"
+            aria-label={`Party Room ${roomSession.detail.room.name}`}
+            style={bubblePosition ? {
+              left: bubblePosition.x,
+              top: bubblePosition.y,
+              right: "auto",
+              bottom: "auto"
+            } : undefined}
+            onPointerDown={handleBubblePointerDown}
+            onPointerMove={handleBubblePointerMove}
+            onPointerUp={handleBubblePointerUp}
+            onPointerCancel={handleBubblePointerUp}
+          >
+            <button
+              type="button"
+              className="room-mini-player-restore"
+              aria-label={`Kembali ke ${roomSession.detail.room.name}`}
+              title={`${roomSession.detail.room.name} · seret untuk memindahkan`}
+              disabled={miniRoomBusy}
+              onClick={() => {
+                if (suppressBubbleClickRef.current) return;
+                restoreRoomSession();
+                router.push(`/rooms/${encodeURIComponent(roomSession.roomId)}`);
+              }}
+            >
+              <span className="room-mini-player-live"><i />LIVE</span>
+              <Mic2 size={26} />
+              <small>{roomSession.detail.seats.filter((seat) => seat.status === "occupied").length}/10</small>
             </button>
+            <button
+              type="button"
+              className="room-mini-player-leave"
+              aria-label="Keluar dari room"
+              title="Keluar dari room"
+              disabled={miniRoomBusy}
+              onClick={() => void leaveMiniRoom()}
+            >×</button>
           </aside>
         )}
         {toast && (

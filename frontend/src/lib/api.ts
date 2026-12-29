@@ -91,9 +91,11 @@ export interface MyProfileResponse {
     role?: "user" | "admin";
     displayName?: string;
     username?: string;
+    photoURL?: string;
     bio?: string;
     country?: string;
     language?: string;
+    createdAt?: unknown;
   };
   wallet: ApiWallet | null;
 }
@@ -141,6 +143,7 @@ export interface PartyRoom {
   hostId: string;
   hostName: string;
   seatCount: 10;
+  speakerCount?: number;
   listenerCount: number;
   isLive: boolean;
   rules?: string;
@@ -240,6 +243,8 @@ export interface ChatThread {
   createdAt?: unknown;
   otherUserName?: string;
   otherUserPhotoURL?: string;
+  otherUserGender?: ProfileGender | null;
+  otherUserAge?: number | null;
 }
 
 export interface ChatMessage {
@@ -331,8 +336,11 @@ export interface UserProfile {
   username: string;
   photoURL: string;
   bio: string;
+  statusMessage?: string;
+  interests?: string[];
   gender: ProfileGender | null;
   birthYear: number | null;
+  createdAt?: unknown;
   ageRangePreference: AgeRange | null;
   genderPreference: MatchGenderPreference | null;
   isDiscoverable: boolean;
@@ -363,6 +371,8 @@ export interface UpdateUserProfileInput {
   ageRangePreference?: AgeRange | null;
   genderPreference?: MatchGenderPreference | null;
   bio?: string;
+  statusMessage?: string;
+  interests?: string[];
   isDiscoverable?: boolean;
 }
 
@@ -749,13 +759,7 @@ export interface RandomPartyRoomFilters {
 }
 
 export async function findRandomPartyRoom(filters: RandomPartyRoomFilters = {}): Promise<{ roomId: string | null }> {
-  const params = new URLSearchParams();
-  for (const [key, value] of Object.entries(filters)) {
-    if (value !== undefined) params.set(key, String(value));
-  }
-  const queryString = params.toString();
-  const suffix = queryString ? `?${queryString}` : "";
-  return apiFetch(`/api/party-rooms/random${suffix}`, { method: "GET" });
+  return apiFetch("/api/party-rooms/random", { method: "POST", body: JSON.stringify(filters) });
 }
 
 export async function getMyPartyRoomInvites(): Promise<Array<{
@@ -862,7 +866,7 @@ export async function rejectPartyRoomMic(id: string, uid: string): Promise<{ ok:
   });
 }
 
-export async function setPartyRoomSeatLocked(id: string, seatNumber: number, locked: boolean): Promise<{ ok: true; seatNumber: number; status: "locked" | "empty" }> {
+export async function setPartyRoomSeatLocked(id: string, seatNumber: number, locked: boolean): Promise<{ ok: true; seatNumber: number; status: "occupied" | "locked" | "empty" }> {
   return apiFetch(`/api/party-rooms/${encodeURIComponent(id)}/seats/${seatNumber}/lock`, {
     method: "POST",
     body: JSON.stringify({ locked })
@@ -887,6 +891,12 @@ export async function appointPartyRoomModerator(id: string, uid: string): Promis
   return apiFetch(`/api/party-rooms/${encodeURIComponent(id)}/moderators`, {
     method: "POST",
     body: JSON.stringify({ uid })
+  });
+}
+
+export async function removePartyRoomModerator(id: string, uid: string): Promise<{ ok: true; uid: string; role: "speaker" | "listener" }> {
+  return apiFetch(`/api/party-rooms/${encodeURIComponent(id)}/moderators/${encodeURIComponent(uid)}`, {
+    method: "DELETE"
   });
 }
 
@@ -1065,6 +1075,10 @@ export async function discoverUsers(filters: DiscoverFilters = {}): Promise<{ us
   if (filters.cursor) query.set("cursor", filters.cursor);
   if (filters.q) query.set("q", filters.q);
   return apiFetch(`/api/users/discover?${query.toString()}`, { method: "GET" });
+}
+
+export async function getPublicUserProfile(uid: string): Promise<DiscoverUser> {
+  return apiFetch<DiscoverUser>(`/api/user/${encodeURIComponent(uid)}/public`, { method: "GET" });
 }
 
 export async function sendFriendRequest(friendUid: string): Promise<{ ok: true; status: "pending" | "friends" | "rejected"; requestId?: string; idempotent: boolean }> {
