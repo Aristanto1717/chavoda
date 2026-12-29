@@ -58,6 +58,14 @@
       ]
     },
     {
+      "collectionGroup": "rooms",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "hostId", "order": "ASCENDING" },
+        { "fieldPath": "isLive", "order": "ASCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "micRequests",
       "queryScope": "COLLECTION",
       "fields": [

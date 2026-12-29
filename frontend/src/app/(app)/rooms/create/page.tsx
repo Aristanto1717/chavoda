@@ -6,7 +6,7 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { useAppServices } from "@/components/layout/AppShell";
 import { PageTitle } from "@/components/ui/ChavodaUI";
-import { createPartyRoom, type CreatePartyRoomInput, type PartyRoomCategory, type PartyRoomType } from "@/lib/api";
+import { ApiError, closePartyRoom, createPartyRoom, type CreatePartyRoomInput, type PartyRoomCategory, type PartyRoomType } from "@/lib/api";
 
 export default function CreatePartyRoomPage() {
   const router = useRouter();
@@ -19,6 +19,7 @@ export default function CreatePartyRoomPage() {
   const [rules, setRules] = useState("");
   const [welcomeMessage, setWelcomeMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -41,7 +42,24 @@ export default function CreatePartyRoomPage() {
       notify("Party room dibuat");
       router.replace(`/rooms/${encodeURIComponent(room.id)}`);
     } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        setActiveRoomId(error.roomId ?? null);
+      }
       notify(error instanceof Error ? error.message : "Party room belum dapat dibuat");
+      setSubmitting(false);
+    }
+  }
+
+  async function closeActiveRoom() {
+    if (!activeRoomId) return;
+    setSubmitting(true);
+    try {
+      await closePartyRoom(activeRoomId);
+      setActiveRoomId(null);
+      notify("Room sebelumnya ditutup. Kamu bisa membuat room baru.");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Room aktif belum dapat ditutup");
+    } finally {
       setSubmitting(false);
     }
   }
@@ -50,6 +68,15 @@ export default function CreatePartyRoomPage() {
     <div className="party-create-page">
       <Link href="/explore" className="back-link"><ArrowLeft size={17} /> Kembali ke Explore</Link>
       <PageTitle eyebrow="BUAT RUANG BERSAMA" title="Buat Party Room" subtitle="Siapkan ruang ngobrol dengan 10 kursi mikrofon." />
+      {activeRoomId && (
+        <aside className="party-active-room-banner" role="alert">
+          <p>Kamu masih memiliki room aktif. Tutup room sebelumnya terlebih dahulu.</p>
+          <div>
+            <Link href={`/rooms/${encodeURIComponent(activeRoomId)}`}>Buka Room</Link>
+            <button type="button" disabled={submitting} onClick={() => void closeActiveRoom()}>{submitting ? "Memproses..." : "Tutup Room"}</button>
+          </div>
+        </aside>
+      )}
       <form className="party-create-form" onSubmit={(event) => void submit(event)}>
         <label>
           <span>Nama room</span>

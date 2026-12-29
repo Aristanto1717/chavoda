@@ -62,7 +62,10 @@ function seatReferences(roomId: string) {
 
 function readError(error: unknown, fallback: string, res: Response): void {
   if (error instanceof RouteError || error instanceof PartyRoomServiceError) {
-    res.status(error.status).json({ error: error.message });
+    res.status(error.status).json({
+      error: error.message,
+      ...(error instanceof PartyRoomServiceError && error.roomId ? { roomId: error.roomId } : {})
+    });
     return;
   }
   console.error("[party-room] request failed", error);

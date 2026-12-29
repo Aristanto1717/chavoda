@@ -3,11 +3,13 @@ import { getAppCheckHeaders } from "./appCheck";
 
 export class ApiError extends Error {
   status: number;
+  roomId?: string;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, roomId?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.roomId = roomId;
   }
 }
 
@@ -476,7 +478,10 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
     const errorMessage = body && typeof body === "object" && "error" in body
       ? body.error ?? `Request failed with status ${response.status}`
       : `Request failed with status ${response.status}`;
-    throw new ApiError(errorMessage, response.status);
+    const roomId = body && typeof body === "object" && "roomId" in body && typeof body.roomId === "string"
+      ? body.roomId
+      : undefined;
+    throw new ApiError(errorMessage, response.status, roomId);
   }
 
   return body as T;

@@ -10,6 +10,7 @@ Party Rooms are backend-managed rooms with ten microphone seats. The API uses Fi
 - `rooms/{roomId}/micRequests/{uid}`: Firebase UID, display name, status (`pending`, `approved`, `rejected`), request timestamp.
 - `rooms/{roomId}/invites/{uid}`: target Firebase UID, inviter UID, creation timestamp.
 - `rooms/{roomId}/bans/{uid}`: banned Firebase UID, banning moderator UID, reason, creation timestamp.
+- `party_room_host_locks/{hostUid}`: active room ID for the host, written atomically with room creation and deleted when that room is closed.
 
 Password room hashes are generated with salted scrypt and are removed from all API room responses. A `private` room requires an invite; a `password` room requires its password. Only public, live rooms appear in the public listing.
 
@@ -39,6 +40,7 @@ Room creation accepts `name`, optional `description`, `category` (`musik`, `game
 ## Business rules
 
 - Seat 1 belongs to the host; maximum simultaneous speakers is ten (host plus nine others).
+- A host may have only one live Party Room. Creation checks `rooms` for a live room owned by that host and atomically creates a per-host lock; a second active room returns `409` with the active `roomId` when available. Close the existing room using `POST /api/party-rooms/:id/close` before creating another. Closing clears the host lock.
 - Seat allocation and speaker-role change happen in one Firestore transaction. Locked or occupied seats are never allocated.
 - A listener joins the room before submitting a mic request. The request stays pending until a host/moderator approves or rejects it. If all seats are occupied/locked, it remains queued and approval returns `409` until a seat is available.
 - Join and leave are idempotent by Firebase UID membership: repeated join does not increment `listenerCount` again, and repeated leave does not decrement it again.

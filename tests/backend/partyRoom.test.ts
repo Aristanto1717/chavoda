@@ -19,6 +19,7 @@ vi.mock("../../backend/src/lib/firebaseAdmin.js", () => {
     };
   };
   const query = (collectionPath: string, filters: Array<[string, unknown]> = [], order?: [string, "asc" | "desc"], limit = Infinity, cursor?: string) => ({
+    path: collectionPath,
     where: (field: string, _operator: string, value: unknown) => query(collectionPath, [...filters, [field, value]], order, limit, cursor),
     orderBy: (field: string, direction: "asc" | "desc" = "asc") => query(collectionPath, filters, [field, direction], limit, cursor),
     limit: (value: number) => query(collectionPath, filters, order, value, cursor),
@@ -80,9 +81,11 @@ vi.mock("../../backend/src/lib/firebaseAdmin.js", () => {
       let release = () => {};
       state.transactionTail = new Promise<void>((resolve) => { release = resolve; });
       await previous;
-      const writes: Array<{ operation: "set" | "update" | "delete"; path: string; data: Record<string, unknown> }> = [];
+      const writes: Array<{ operation: "create" | "set" | "update" | "delete"; path: string; data: Record<string, unknown> }> = [];
       const transaction = {
-        get: async (ref: { path: string }) => snapshot(ref.path),
+        get: async (ref: { path: string; get?: () => Promise<ReturnType<typeof snapshot>> }) =>
+          ref.get ? ref.get() : snapshot(ref.path),
+        create: (ref: { path: string }, data: Record<string, unknown>) => writes.push({ operation: "create", path: ref.path, data }),
         set: (ref: { path: string }, data: Record<string, unknown>) => writes.push({ operation: "set", path: ref.path, data }),
         update: (ref: { path: string }, data: Record<string, unknown>) => writes.push({ operation: "update", path: ref.path, data }),
         delete: (ref: { path: string }) => writes.push({ operation: "delete", path: ref.path, data: {} })
@@ -91,7 +94,7 @@ vi.mock("../../backend/src/lib/firebaseAdmin.js", () => {
         const result = await callback(transaction);
         for (const write of writes) {
           if (write.operation === "delete") state.documents.delete(write.path);
-          else if (write.operation === "set") state.documents.set(write.path, { ...write.data });
+          else if (write.operation === "set" || write.operation === "create") state.documents.set(write.path, { ...write.data });
           else {
             const current = state.documents.get(write.path) ?? {};
             for (const [key, value] of Object.entries(write.data)) {
@@ -179,6 +182,42 @@ describe("party rooms", () => {
     expect(detail.body.seats.slice(1).every((seat: { status: string }) => seat.status === "empty")).toBe(true);
     expect(detail.body.members).toHaveLength(1);
     expect(detail.body.members[0]).toMatchObject({ uid: "host", role: "host" });
+  });
+
+  it("rejects a second live room for the same host and returns the active room ID", async () => {
+    const first = await createRoom();
+    const second = await createRoom();
+    expect(first.status).toBe(201);
+    expect(second.status).toBe(409);
+    expect(second.body).toMatchObject({
+      error: "Kamu masih memiliki room aktif. Tutup room sebelumnya terlebih dahulu.",
+      roomId: first.body.roomId
+    });
+  });
+
+  it("serializes concurrent room creation for one host", async () => {
+    const [first, second] = await Promise.all([createRoom(), createRoom()]);
+    expect([first.status, second.status].sort()).toEqual([201, 409]);
+    expect([...state.documents.entries()].filter(([path, data]) =>
+      /^rooms\/room-/.test(path) && data.isLive === true
+    )).toHaveLength(1);
+  });
+
+  it("allows a host to create a new room after closing the previous room", async () => {
+    const first = await createRoom();
+    const closed = await request(app)
+      .post(`/api/party-rooms/${first.body.roomId}/close`)
+      .set(asUser("host"))
+      .send();
+    const second = await createRoom();
+    expect(closed.status).toBe(200);
+    expect(second.status).toBe(201);
+    expect(second.body.roomId).not.toBe(first.body.roomId);
+  });
+
+  it("does not block another host from creating a room", async () => {
+    expect((await createRoom("host-a")).status).toBe(201);
+    expect((await createRoom("host-b")).status).toBe(201);
   });
 
   it("joins listeners idempotently and increments listener count once", async () => {

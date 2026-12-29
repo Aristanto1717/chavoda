@@ -9,7 +9,7 @@ const categories = ["musik", "game", "ngobrol", "edukasi", "lainnya"] as const;
 const roomTypes = ["public", "private", "password"] as const;
 
 export class PartyRoomServiceError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly roomId?: string) {
     super(message);
     this.name = "PartyRoomServiceError";
   }
@@ -48,6 +48,10 @@ const createRoomSchema = z.object({
 
 function roomRef(roomId: string) {
   return db.collection("rooms").doc(roomId);
+}
+
+function hostRoomLockRef(hostId: string) {
+  return db.collection("party_room_host_locks").doc(hostId);
 }
 
 function memberRef(roomId: string, uid: string) {
@@ -125,25 +129,68 @@ export async function createRoom(input: CreateRoomInput): Promise<{ roomId: stri
     updatedAt: now
   };
   const seats = seatRefs(reference.id);
+  const activeRoomsQuery = db.collection("rooms")
+    .where("hostId", "==", data.hostId)
+    .where("isLive", "==", true)
+    .limit(1);
 
-  await db.runTransaction(async (transaction) => {
-    transaction.set(reference, room);
-    transaction.set(memberRef(reference.id, data.hostId), {
-      uid: data.hostId,
-      role: "host",
-      joinedAt: now
-    });
-    for (let index = 0; index < seats.length; index += 1) {
-      const seatNumber = index + 1;
-      transaction.set(seats[index], {
-        seatNumber,
-        ...(seatNumber === 1 ? { userId: data.hostId, userName: data.hostName } : {}),
-        status: seatNumber === 1 ? "occupied" : "empty",
-        micEnabled: seatNumber === 1,
-        ...(seatNumber === 1 ? { joinedAt: now } : {})
+  try {
+    await db.runTransaction(async (transaction) => {
+      const [hostLockSnapshot, activeRoomsSnapshot] = await Promise.all([
+        transaction.get(hostRoomLockRef(data.hostId)),
+        transaction.get(activeRoomsQuery)
+      ]);
+      const lockedRoomId = hostLockSnapshot.data()?.roomId;
+      const activeRoomId = activeRoomsSnapshot.docs[0]?.id
+        ?? (typeof lockedRoomId === "string" ? lockedRoomId : undefined);
+      if (activeRoomId) {
+        throw new PartyRoomServiceError(
+          "Kamu masih memiliki room aktif. Tutup room sebelumnya terlebih dahulu.",
+          409,
+          activeRoomId
+        );
+      }
+      if (hostLockSnapshot.exists) {
+        throw new PartyRoomServiceError(
+          "Kamu masih memiliki room aktif. Tutup room sebelumnya terlebih dahulu.",
+          409
+        );
+      }
+      transaction.create(hostRoomLockRef(data.hostId), {
+        roomId: reference.id,
+        createdAt: now
       });
+      transaction.set(reference, room);
+      transaction.set(memberRef(reference.id, data.hostId), {
+        uid: data.hostId,
+        role: "host",
+        joinedAt: now
+      });
+      for (let index = 0; index < seats.length; index += 1) {
+        const seatNumber = index + 1;
+        transaction.set(seats[index], {
+          seatNumber,
+          ...(seatNumber === 1 ? { userId: data.hostId, userName: data.hostName } : {}),
+          status: seatNumber === 1 ? "occupied" : "empty",
+          micEnabled: seatNumber === 1,
+          ...(seatNumber === 1 ? { joinedAt: now } : {})
+        });
+      }
+    });
+  } catch (error) {
+    const code = typeof error === "object" && error !== null && "code" in error
+      ? (error as { code: unknown }).code
+      : undefined;
+    if (code === 6 || code === "already-exists") {
+      const activeRooms = await activeRoomsQuery.get();
+      throw new PartyRoomServiceError(
+        "Kamu masih memiliki room aktif. Tutup room sebelumnya terlebih dahulu.",
+        409,
+        activeRooms.docs[0]?.id
+      );
     }
-  });
+    throw error;
+  }
 
   return { roomId: reference.id };
 }
@@ -288,8 +335,12 @@ export async function leaveRoom(input: { roomId: string; uid: string }): Promise
 
 export async function closeRoom(input: { roomId: string; uid: string }): Promise<{ roomId: string; isLive: false }> {
   const reference = roomRef(input.roomId);
+  const hostLock = hostRoomLockRef(input.uid);
   await db.runTransaction(async (transaction) => {
-    const roomSnapshot = await transaction.get(reference);
+    const [roomSnapshot, hostLockSnapshot] = await Promise.all([
+      transaction.get(reference),
+      transaction.get(hostLock)
+    ]);
     if (!roomSnapshot.exists) throw new PartyRoomServiceError("Party room not found.", 404);
     if (roomSnapshot.data()?.hostId !== input.uid) {
       throw new PartyRoomServiceError("Only the host can close this room.", 403);
@@ -299,6 +350,9 @@ export async function closeRoom(input: { roomId: string; uid: string }): Promise
       closedAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp()
     });
+    if (hostLockSnapshot.exists && hostLockSnapshot.data()?.roomId === input.roomId) {
+      transaction.delete(hostLock);
+    }
   });
   return { roomId: input.roomId, isLive: false };
 }
