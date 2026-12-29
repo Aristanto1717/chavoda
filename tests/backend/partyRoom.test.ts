@@ -179,6 +179,33 @@ async function requestMic(roomId: string, uid: string) {
   return request(app).post(`/api/party-rooms/${roomId}/mic-request`).set(asUser(uid)).send();
 }
 
+async function takeSeat(roomId: string, uid: string, seatNumber = 2) {
+  return request(app)
+    .post(`/api/party-rooms/${roomId}/seats/${seatNumber}/take`)
+    .set(asUser(uid))
+    .send();
+}
+
+async function queueMic(roomId: string, uid: string, openSeat?: number) {
+  await join(roomId, uid);
+  const detail = await request(app).get(`/api/party-rooms/${roomId}`).set(asUser("host"));
+  const emptySeats = detail.body.seats.filter((seat: { status: string }) => seat.status === "empty");
+  for (const seat of emptySeats) {
+    await request(app)
+      .post(`/api/party-rooms/${roomId}/seats/${seat.seatNumber}/lock`)
+      .set(asUser("host"))
+      .send({ locked: true });
+  }
+  const queued = await requestMic(roomId, uid);
+  if (openSeat !== undefined) {
+    await request(app)
+      .post(`/api/party-rooms/${roomId}/seats/${openSeat}/lock`)
+      .set(asUser("host"))
+      .send({ locked: false });
+  }
+  return queued;
+}
+
 async function approve(roomId: string, uid: string, actor = "host") {
   return request(app)
     .post(`/api/party-rooms/${roomId}/mic-requests/${uid}/approve`)
@@ -252,6 +279,79 @@ describe("party rooms", () => {
     expect(replay.body.room.listenerCount).toBe(1);
   });
 
+  it("lets a member take an open seat directly and reserves host seat 1", async () => {
+    const created = await createRoom();
+    await join(created.body.id, "listener");
+    const beforeTake = await request(app).get(`/api/party-rooms/${created.body.id}`).set(asUser("listener"));
+    expect(beforeTake.body.availableSeats).toBe(9);
+    expect(beforeTake.body.seats[0].canTake).toBe(false);
+    expect(beforeTake.body.seats[1].canTake).toBe(true);
+
+    const hostSeatAttempt = await takeSeat(created.body.id, "listener", 1);
+    expect(hostSeatAttempt.status).toBe(403);
+    expect((await takeSeat(created.body.id, "listener", 2)).status).toBe(200);
+    expect(state.documents.get(`rooms/${created.body.id}/members/listener`)).toMatchObject({
+      role: "speaker",
+      micEnabled: true
+    });
+    expect(state.documents.get(`rooms/${created.body.id}/seats/2`)).toMatchObject({
+      userId: "listener",
+      status: "occupied",
+      locked: false
+    });
+    expect((await takeSeat(created.body.id, "listener", 2)).body.alreadyTaken).toBe(true);
+    expect((await takeSeat(created.body.id, "listener", 3)).status).toBe(409);
+  });
+
+  it("blocks mic requests while an open seat can be taken", async () => {
+    const created = await createRoom();
+    await join(created.body.id, "listener");
+    const blocked = await requestMic(created.body.id, "listener");
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.code).toBe("SEAT_AVAILABLE");
+    expect(state.documents.has(`rooms/${created.body.id}/micRequests/listener`)).toBe(false);
+    expect([...state.documents.values()].some((document) =>
+      document.action === "mic_request_blocked_seat_available"
+    )).toBe(true);
+  });
+
+  it("allows room visibility changes only by the owner or acting host", async () => {
+    const created = await createRoom();
+    await join(created.body.id, "moderator");
+    await request(app)
+      .post(`/api/party-rooms/${created.body.id}/moderators`)
+      .set(asUser("host"))
+      .send({ uid: "moderator" });
+    const regularModeratorLock = await request(app)
+      .post(`/api/party-rooms/${created.body.id}/lock`)
+      .set(asUser("moderator"))
+      .send({ locked: true });
+    expect(regularModeratorLock.status).toBe(403);
+
+    expect((await request(app)
+      .post(`/api/party-rooms/${created.body.id}/lock`)
+      .set(asUser("host"))
+      .send({ locked: true })).body.visibility).toBe("locked");
+    expect((await request(app)
+      .get(`/api/party-rooms/${created.body.id}`)
+      .set(asUser("stranger"))).status).toBe(403);
+    expect((await join(created.body.id, "stranger")).status).toBe(403);
+    expect([...state.documents.values()].some((document) => document.action === "lock_room")).toBe(true);
+  });
+
+  it("does not allow a member to take a locked seat unless they own the room", async () => {
+    const created = await createRoom();
+    await join(created.body.id, "listener");
+    await request(app)
+      .post(`/api/party-rooms/${created.body.id}/seats/2/lock`)
+      .set(asUser("host"))
+      .send({ locked: true });
+    expect((await takeSeat(created.body.id, "listener", 2)).status).toBe(403);
+    await request(app).post(`/api/party-rooms/${created.body.id}/leave`).set(asUser("host")).send();
+    await join(created.body.id, "host");
+    expect((await takeSeat(created.body.id, "host", 2)).status).toBe(200);
+  });
+
   it("leaves idempotently and does not decrement the count twice", async () => {
     const created = await createRoom();
     await join(created.body.id, "listener");
@@ -263,11 +363,93 @@ describe("party rooms", () => {
     expect(detail.body.members.some((member: { uid: string }) => member.uid === "listener")).toBe(false);
   });
 
+  it("keeps a room live when its host leaves and hands authority to the first moderator", async () => {
+    const created = await createRoom();
+    await join(created.body.id, "moderator");
+    expect((await request(app)
+      .post(`/api/party-rooms/${created.body.id}/moderators`)
+      .set(asUser("host"))
+      .send({ uid: "moderator" })).status).toBe(200);
+    await join(created.body.id, "successor");
+    expect((await request(app)
+      .post(`/api/party-rooms/${created.body.id}/moderators`)
+      .set(asUser("host"))
+      .send({ uid: "successor" })).status).toBe(200);
+    await join(created.body.id, "listener");
+
+    const hostLeave = await request(app)
+      .post(`/api/party-rooms/${created.body.id}/leave`)
+      .set(asUser("host"))
+      .send();
+    expect(hostLeave.status).toBe(200);
+    expect(state.documents.get(`rooms/${created.body.id}`)?.isLive).toBe(true);
+    expect(state.documents.get(`rooms/${created.body.id}/seats/1`)).toMatchObject({
+      status: "empty",
+      micEnabled: false
+    });
+    expect(state.documents.has(`rooms/${created.body.id}/members/host`)).toBe(false);
+    expect(state.documents.get(`rooms/${created.body.id}/members/moderator`)?.actingHost).toBe(true);
+    expect((await request(app).get("/api/party-rooms/mine").set(asUser("host"))).body.room.id)
+      .toBe(created.body.id);
+    expect((await request(app).get("/api/party-rooms/mine").set(asUser("moderator"))).body.room.id)
+      .toBe(created.body.id);
+    expect((await request(app).get("/api/party-rooms").set(asUser("visitor"))).body.rooms)
+      .toEqual(expect.arrayContaining([expect.objectContaining({ id: created.body.id })]));
+
+    const actingHostLock = await request(app)
+      .post(`/api/party-rooms/${created.body.id}/seats/2/lock`)
+      .set(asUser("moderator"))
+      .send({ locked: true });
+    expect(actingHostLock.status).toBe(200);
+    const actingHostRoomLock = await request(app)
+      .post(`/api/party-rooms/${created.body.id}/lock`)
+      .set(asUser("moderator"))
+      .send({ locked: true });
+    expect(actingHostRoomLock.status).toBe(200);
+    await request(app)
+      .post(`/api/party-rooms/${created.body.id}/leave`)
+      .set(asUser("moderator"))
+      .send();
+    expect(state.documents.get(`rooms/${created.body.id}/members/successor`)?.actingHost).toBe(true);
+    expect((await request(app).get("/api/party-rooms/mine").set(asUser("successor"))).body.room.id)
+      .toBe(created.body.id);
+
+    const hostReturn = await join(created.body.id, "host");
+    expect(hostReturn.status).toBe(200);
+    expect(state.documents.get(`rooms/${created.body.id}/members/host`)?.role).toBe("host");
+    expect(state.documents.get(`rooms/${created.body.id}/members/successor`)?.actingHost).toBe(false);
+    expect((await takeSeat(created.body.id, "host", 1)).status).toBe(200);
+    expect((await request(app)
+      .post(`/api/party-rooms/${created.body.id}/lock`)
+      .set(asUser("host"))
+      .send({ locked: false })).body.visibility).toBe("public");
+  });
+
+  it("hands acting-host authority to another moderator if the acting host is kicked", async () => {
+    const created = await createRoom();
+    for (const uid of ["acting-mod", "next-mod"]) {
+      await join(created.body.id, uid);
+      await request(app)
+        .post(`/api/party-rooms/${created.body.id}/moderators`)
+        .set(asUser("host"))
+        .send({ uid });
+    }
+    await request(app).post(`/api/party-rooms/${created.body.id}/leave`).set(asUser("host")).send();
+    expect(state.documents.get(`rooms/${created.body.id}/members/acting-mod`)?.actingHost).toBe(true);
+
+    const kicked = await request(app)
+      .post(`/api/party-rooms/${created.body.id}/members/acting-mod/kick`)
+      .set(asUser("next-mod"))
+      .send();
+    expect(kicked.status).toBe(200);
+    expect(state.documents.get(`rooms/${created.body.id}/members/next-mod`)?.actingHost).toBe(true);
+    expect(state.documents.get(`rooms/${created.body.id}`)?.actingHostUid).toBe("next-mod");
+  });
+
   it("clears a speaker's seat when they leave", async () => {
     const created = await createRoom();
     await join(created.body.roomId, "speaker");
-    await requestMic(created.body.roomId, "speaker");
-    await approve(created.body.roomId, "speaker");
+    await takeSeat(created.body.roomId, "speaker");
     const leave = await request(app).post(`/api/party-rooms/${created.body.roomId}/leave`).set(asUser("speaker")).send();
     const detail = await request(app).get(`/api/party-rooms/${created.body.roomId}`).set(asUser("host"));
     expect(leave.status).toBe(200);
@@ -293,8 +475,8 @@ describe("party rooms", () => {
     expect(listenerToggle.status).toBe(403);
 
     await join(created.body.id, "speaker");
-    await requestMic(created.body.id, "speaker");
-    await approve(created.body.id, "speaker");
+    const speakerSeat = await takeSeat(created.body.id, "speaker");
+    expect(speakerSeat.status).toBe(200);
     const speakerToggle = await request(app)
       .post(`/api/party-rooms/${created.body.id}/me/mic`)
       .set(asUser("speaker"))
@@ -306,8 +488,7 @@ describe("party rooms", () => {
 
   it("approves a microphone request into an open seat and assigns speaker role", async () => {
     const created = await createRoom();
-    await join(created.body.id, "speaker");
-    expect((await requestMic(created.body.id, "speaker")).status).toBe(201);
+    expect((await queueMic(created.body.id, "speaker", 2)).status).toBe(201);
     const approval = await approve(created.body.id, "speaker");
     expect(approval.status).toBe(200);
     expect(approval.body).toMatchObject({ seatNumber: 2, role: "speaker" });
@@ -319,8 +500,7 @@ describe("party rooms", () => {
 
   it("only exposes pending microphone requests to host and moderators", async () => {
     const created = await createRoom();
-    await join(created.body.id, "listener");
-    await requestMic(created.body.id, "listener");
+    await queueMic(created.body.id, "listener");
     const hostDetail = await request(app)
       .get(`/api/party-rooms/${created.body.id}`)
       .set(asUser("host"));
@@ -335,8 +515,7 @@ describe("party rooms", () => {
     const created = await createRoom();
     await join(created.body.id, "speaker");
     await join(created.body.id, "listener");
-    await requestMic(created.body.id, "speaker");
-    await approve(created.body.id, "speaker");
+    await takeSeat(created.body.id, "speaker");
 
     const afterApproval = await request(app).get(`/api/party-rooms/${created.body.id}`).set(asUser("host"));
     expect(afterApproval.body.room.listenerCount).toBe(1);
@@ -408,13 +587,14 @@ describe("party rooms", () => {
 
   it("queues mic requests when all ten speaker seats are occupied and refuses approval", async () => {
     const created = await createRoom();
-    for (let index = 1; index <= 10; index += 1) {
+    for (let index = 1; index <= 9; index += 1) {
       const uid = `user-${index}`;
       await join(created.body.id, uid);
-      await requestMic(created.body.id, uid);
-      if (index < 10) expect((await approve(created.body.id, uid)).status).toBe(200);
+      expect((await takeSeat(created.body.id, uid, index + 1)).status).toBe(200);
     }
+    await join(created.body.id, "user-10");
     const queued = await request(app).post(`/api/party-rooms/${created.body.id}/mic-request`).set(asUser("user-10")).send();
+    expect(queued.status).toBe(201);
     expect(queued.body.queued).toBe(true);
     expect((await approve(created.body.id, "user-10")).status).toBe(409);
   });
@@ -422,8 +602,7 @@ describe("party rooms", () => {
   it("kicks a speaker, clears their seat, and bans them from rejoining", async () => {
     const created = await createRoom();
     await join(created.body.id, "speaker");
-    await requestMic(created.body.id, "speaker");
-    await approve(created.body.id, "speaker");
+    await takeSeat(created.body.id, "speaker");
     const kicked = await request(app)
       .post(`/api/party-rooms/${created.body.id}/members/speaker/kick`)
       .set(asUser("host"))
@@ -444,8 +623,7 @@ describe("party rooms", () => {
     expect(selfKick.status).toBe(400);
 
     await join(created.body.id, "speaker");
-    await requestMic(created.body.id, "speaker");
-    await approve(created.body.id, "speaker");
+    await takeSeat(created.body.id, "speaker");
     const hostKick = await request(app)
       .post(`/api/party-rooms/${created.body.id}/members/host/kick`)
       .set(asUser("speaker"))
@@ -455,10 +633,9 @@ describe("party rooms", () => {
 
   it("allows host mute of speakers but denies speakers and moderators muting the host", async () => {
     const created = await createRoom();
-    for (const uid of ["speaker-a", "speaker-b"]) {
+    for (const [index, uid] of ["speaker-a", "speaker-b"].entries()) {
       await join(created.body.id, uid);
-      await requestMic(created.body.id, uid);
-      expect((await approve(created.body.id, uid)).status).toBe(200);
+      expect((await takeSeat(created.body.id, uid, index + 2)).status).toBe(200);
     }
 
     const hostMute = await request(app)
@@ -483,6 +660,11 @@ describe("party rooms", () => {
       .post(`/api/party-rooms/${created.body.id}/moderators`)
       .set(asUser("host"))
       .send({ uid: "speaker-b" });
+    const hostMuteModerator = await request(app)
+      .post(`/api/party-rooms/${created.body.id}/seats/3/mute`)
+      .set(asUser("host"))
+      .send({ muted: true });
+    expect(hostMuteModerator.status).toBe(400);
     const moderatorMuteSpeaker = await request(app)
       .post(`/api/party-rooms/${created.body.id}/seats/2/mute`)
       .set(asUser("speaker-b"))
@@ -536,9 +718,8 @@ describe("party rooms", () => {
 
   it("writes audit entries for approve, reject, mute, lock, kick, and moderator appointment", async () => {
     const created = await createRoom();
-    await join(created.body.id, "speaker");
-    await requestMic(created.body.id, "speaker");
-    await approve(created.body.id, "speaker");
+    expect((await queueMic(created.body.id, "speaker", 2)).status).toBe(201);
+    expect((await approve(created.body.id, "speaker")).status).toBe(200);
     await request(app)
       .post(`/api/party-rooms/${created.body.id}/seats/2/mute`)
       .set(asUser("host"))
@@ -556,8 +737,7 @@ describe("party rooms", () => {
       .set(asUser("host"))
       .send();
 
-    await join(created.body.id, "listener");
-    await requestMic(created.body.id, "listener");
+    await queueMic(created.body.id, "listener");
     await request(app)
       .post(`/api/party-rooms/${created.body.id}/mic-requests/listener/reject`)
       .set(asUser("host"))
@@ -578,13 +758,12 @@ describe("party rooms", () => {
 
   it("does not allocate a locked seat", async () => {
     const created = await createRoom();
-    await join(created.body.id, "speaker");
-    await requestMic(created.body.id, "speaker");
     const locked = await request(app)
       .post(`/api/party-rooms/${created.body.id}/seats/2/lock`)
       .set(asUser("host"))
       .send({ locked: true });
     expect(locked.status).toBe(200);
+    expect((await queueMic(created.body.id, "speaker", 3)).status).toBe(201);
     expect((await approve(created.body.id, "speaker")).body.seatNumber).toBe(3);
     const detail = await request(app).get(`/api/party-rooms/${created.body.id}`).set(asUser("host"));
     expect(detail.body.seats[1].status).toBe("locked");
@@ -693,7 +872,7 @@ describe("party rooms", () => {
     const expiredInvite = state.documents.get(`rooms/${created.body.roomId}/invites/second-guest`);
     expect(expiredInvite?.status).toBe("revoked");
     const auditActions = [...state.documents.values()].map((document) => document.action);
-    expect(auditActions).toEqual(expect.arrayContaining(["invite", "accept_invite", "revoke_invite"]));
+    expect(auditActions).toEqual(expect.arrayContaining(["invite_create", "accept_invite", "revoke_invite"]));
   });
 
   it("returns no locked-room access when an invitation has expired", async () => {
@@ -720,9 +899,7 @@ describe("party rooms", () => {
     state.documents.set("users/self", { birthYear: currentYear - 28 });
     const eligibleRoom = await createRoom("room-host", { category: "game" });
     await join(eligibleRoom.body.roomId, "speaker");
-    await requestMic(eligibleRoom.body.roomId, "speaker");
-    const approval = await approve(eligibleRoom.body.roomId, "speaker", "room-host");
-    expect(approval.status).toBe(200);
+    expect((await takeSeat(eligibleRoom.body.roomId, "speaker")).status).toBe(200);
     await createRoom("locked-host", { type: "private", category: "game" });
     await createRoom("other-category", { category: "musik" });
     await createRoom("self", { category: "game" });
@@ -743,13 +920,20 @@ describe("party rooms", () => {
     for (let index = 1; index <= 8; index += 1) {
       const uid = `speaker-${index}`;
       await join(created.body.id, uid);
-      await requestMic(created.body.id, uid);
-      expect((await approve(created.body.id, uid)).status).toBe(200);
+      expect((await takeSeat(created.body.id, uid, index + 1)).status).toBe(200);
     }
+    await request(app)
+      .post(`/api/party-rooms/${created.body.id}/seats/10/lock`)
+      .set(asUser("host"))
+      .send({ locked: true });
     for (const uid of ["last-a", "last-b"]) {
       await join(created.body.id, uid);
-      await requestMic(created.body.id, uid);
+      expect((await requestMic(created.body.id, uid)).status).toBe(201);
     }
+    await request(app)
+      .post(`/api/party-rooms/${created.body.id}/seats/10/lock`)
+      .set(asUser("host"))
+      .send({ locked: false });
     const approvals = await Promise.all([
       approve(created.body.id, "last-a"),
       approve(created.body.id, "last-b")

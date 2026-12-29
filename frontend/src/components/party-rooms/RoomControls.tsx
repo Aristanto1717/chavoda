@@ -10,6 +10,7 @@ interface RoomControlsProps {
   micEnabled: boolean;
   canModerate: boolean;
   canRaiseHand: boolean;
+  canTakeSeat: boolean;
   requestPending: boolean;
   busy: boolean;
   moreOpen: boolean;
@@ -31,6 +32,7 @@ export default function RoomControls({
   micEnabled,
   canModerate,
   canRaiseHand,
+  canTakeSeat,
   requestPending,
   busy,
   moreOpen,
@@ -74,11 +76,11 @@ export default function RoomControls({
         <button
           type="button"
           className="room-ui-control"
-          disabled={!isLive || !canRaiseHand || requestPending || busy}
+          disabled={!isLive || (!canRaiseHand && !canTakeSeat) || (requestPending && !canTakeSeat) || busy}
           onClick={onRaiseHand}
-          title={!canRaiseHand ? "Hanya listener dapat mengangkat tangan" : undefined}
+          title={canTakeSeat ? "Ambil kursi mikrofon yang tersedia" : !canRaiseHand ? "Hanya listener dapat mengangkat tangan" : undefined}
         >
-          <span><Hand size={21} /></span><small>{requestPending ? "Menunggu" : "Angkat Tangan"}</small>
+          <span><Hand size={21} /></span><small>{canTakeSeat ? "Ambil Kursi" : requestPending ? "Menunggu" : "Angkat Tangan"}</small>
         </button>
         <button type="button" className="room-ui-control" onClick={onOpenGifts}>
           <span><Gift size={21} /></span><small>Hadiah</small>

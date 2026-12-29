@@ -11,6 +11,7 @@ interface MicrophoneSeatProps {
   requestPending: boolean;
   busy: boolean;
   onRequestMic: () => void;
+  onTakeSeat: (seatNumber: number) => void;
   onMute: (seatNumber: number, muted: boolean) => void;
   onKick: (uid: string) => void;
   onLock: (seatNumber: number, locked: boolean) => void;
@@ -27,6 +28,7 @@ export default function MicrophoneSeat({
   requestPending,
   busy,
   onRequestMic,
+  onTakeSeat,
   onMute,
   onKick,
   onLock,
@@ -35,24 +37,27 @@ export default function MicrophoneSeat({
   const member = seat.userId ? members.find((item) => item.uid === seat.userId) : undefined;
   const isHost = seat.seatNumber === 1;
   const isOccupied = seat.status === "occupied";
+  const isLocked = seat.locked ?? seat.status === "locked";
   const canKick = Boolean(
-    canModerate
+    (seat.canKick ?? canModerate)
     && seat.userId
     && seat.userId !== hostId
     && seat.userId !== currentUid
   );
   const canMute = Boolean(
-    canModerate
+    (seat.canMute ?? canModerate)
     && isOccupied
     && seat.userId
     && seat.userId !== hostId
     && seat.userId !== currentUid
   );
   const canViewProfile = Boolean(isOccupied && seat.userId && !canModerate);
-  const label = isHost ? "Host" : isOccupied ? "Speaker" : seat.status === "locked" ? "Terkunci" : "Kosong";
+  const canLock = seat.canLock ?? (canModerate && !isHost);
+  const canTake = seat.canTake === true;
+  const label = isHost ? "Host" : isOccupied ? "Speaker" : isLocked ? "Terkunci" : "Kosong";
   const name = isOccupied
     ? seat.userName || member?.userName || seat.userId || "Speaker"
-    : seat.status === "locked" ? "Terkunci" : "Kosong";
+    : isLocked ? "Terkunci" : "Kosong";
 
   return (
     <article
@@ -80,7 +85,7 @@ export default function MicrophoneSeat({
     >
       <span className="microphone-seat-number">{seat.seatNumber}</span>
       <div className="microphone-seat-avatar">
-        {seat.status === "locked" ? <LockKeyhole size={19} /> :
+        {isLocked ? <LockKeyhole size={19} /> :
           isOccupied ? (seat.micEnabled ? <Mic size={19} /> : <MicOff size={19} />) :
             <Armchair size={24} />}
       </div>
@@ -104,25 +109,25 @@ export default function MicrophoneSeat({
           )}
         </div>
       )}
-      {!isOccupied && canModerate && !isHost && (
+      {!isOccupied && canLock && !isHost && (
         <button
           type="button"
           className="microphone-seat-lock"
           disabled={busy}
-          aria-label={`${seat.status === "locked" ? "Buka" : "Kunci"} kursi ${seat.seatNumber}`}
-          onClick={() => onLock(seat.seatNumber, seat.status !== "locked")}
-        >{seat.status === "locked" ? <Unlock size={13} /> : <LockKeyhole size={13} />}</button>
+          aria-label={`${isLocked ? "Buka" : "Kunci"} kursi ${seat.seatNumber}`}
+          onClick={() => onLock(seat.seatNumber, !isLocked)}
+        >{isLocked ? <Unlock size={13} /> : <LockKeyhole size={13} />}</button>
       )}
-      {!isOccupied && seat.status === "empty" && (
+      {!isOccupied && seat.status === "empty" && (canTake || canRequestMic) && (
         <button
           type="button"
           className="microphone-seat-request"
-          disabled={busy || !canRequestMic || requestPending}
-          aria-label={requestPending ? "Permintaan mic sedang antre" : `Minta kursi ${seat.seatNumber}`}
-          title={canRequestMic ? "Minta mic" : "Hanya listener dapat meminta mic"}
-          onClick={onRequestMic}
+          disabled={busy || (!canTake && (!canRequestMic || requestPending))}
+          aria-label={canTake ? `Ambil kursi ${seat.seatNumber}` : requestPending ? "Permintaan mic sedang antre" : `Minta kursi ${seat.seatNumber}`}
+          title={canTake ? "Ambil kursi mikrofon" : canRequestMic ? "Minta mic" : "Hanya listener dapat meminta mic"}
+          onClick={() => canTake ? onTakeSeat(seat.seatNumber) : onRequestMic()}
         >
-          {requestPending ? <span className="microphone-seat-waiting">…</span> : <Plus size={16} />}
+          {canTake ? <Plus size={16} /> : requestPending ? <span className="microphone-seat-waiting">…</span> : <Plus size={16} />}
         </button>
       )}
     </article>

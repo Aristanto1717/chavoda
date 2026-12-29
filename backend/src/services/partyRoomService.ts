@@ -96,6 +96,10 @@ function roomVisibility(room: FirebaseFirestore.DocumentData): "public" | "locke
   return "public";
 }
 
+function seatIsLocked(seat: FirebaseFirestore.DocumentData): boolean {
+  return seat.locked === true || seat.status === "locked";
+}
+
 function inviteIsValid(invite: FirebaseFirestore.DocumentData | undefined): boolean {
   if (!invite || (invite.status !== "pending" && invite.status !== "accepted")) return false;
   const expiry = invite.expiresAt instanceof Date
@@ -201,6 +205,7 @@ export async function createRoom(input: CreateRoomInput): Promise<{ roomId: stri
           seatNumber,
           ...(seatNumber === 1 ? { userId: data.hostId, userName: data.hostName } : {}),
           status: seatNumber === 1 ? "occupied" : "empty",
+          locked: false,
           micEnabled: seatNumber === 1,
           ...(seatNumber === 1 ? { joinedAt: now } : {})
         });
@@ -278,13 +283,26 @@ export async function listRooms(input: {
 }
 
 export async function getMyRoom(uid: string): Promise<{ room: Record<string, unknown> | null }> {
-  const snapshot = await db.collection("rooms")
+  const hostedRooms = await db.collection("rooms")
     .where("hostId", "==", uid)
     .where("isLive", "==", true)
     .limit(1)
     .get();
-  const document = snapshot.docs[0];
-  return { room: document ? sanitizeRoom(document.id, document.data()) : null };
+  const hostedRoom = hostedRooms.docs[0];
+  if (hostedRoom) return { room: sanitizeRoom(hostedRoom.id, hostedRoom.data()) };
+
+  const memberships = await db.collectionGroup("members").where("uid", "==", uid).get();
+  for (const membership of memberships.docs) {
+    const data = membership.data();
+    if (data.role !== "moderator" && data.role !== "host") continue;
+    const path = membership.ref.path.split("/");
+    if (path.length !== 4 || path[0] !== "rooms" || path[2] !== "members") continue;
+    const room = await roomRef(path[1]).get();
+    if (room.exists && room.data()?.isLive === true) {
+      return { room: sanitizeRoom(room.id, room.data()!) };
+    }
+  }
+  return { room: null };
 }
 
 export async function findRandomRoom(input: {
@@ -342,6 +360,7 @@ export async function getRoom(input: { roomId: string; uid: string }): Promise<{
   room: Record<string, unknown>;
   seats: Array<FirebaseFirestore.DocumentData>;
   members: Array<FirebaseFirestore.DocumentData>;
+  availableSeats: number;
   inviteStatus?: "pending" | "accepted";
 }> {
   const [roomSnapshot, memberSnapshot, inviteSnapshot] = await Promise.all([
@@ -366,10 +385,45 @@ export async function getRoom(input: { roomId: string; uid: string }): Promise<{
     roomRef(input.roomId).collection("seats").orderBy("seatNumber", "asc").get(),
     roomRef(input.roomId).collection("members").get()
   ]);
+  const members = membersSnapshot.docs.map((document) => document.data());
+  const currentMember = members.find((member) => member.uid === input.uid);
+  const isOwner = room.hostId === input.uid;
+  const canModerate = currentMember?.role === "host"
+    || currentMember?.role === "moderator"
+    || currentMember?.actingHost === true;
+  const hasSeat = seatsSnapshot.docs.some((document) => {
+    const seat = document.data();
+    return seat.status === "occupied" && seat.userId === input.uid;
+  });
+  const seats: Array<FirebaseFirestore.DocumentData> = seatsSnapshot.docs.map((document) => {
+    const seat = document.data();
+    const locked = seatIsLocked(seat);
+    const occupied = seat.status === "occupied";
+    const targetUid = typeof seat.userId === "string" ? seat.userId : undefined;
+    const targetMember = targetUid ? members.find((member) => member.uid === targetUid) : undefined;
+    return {
+      ...seat,
+      locked,
+      canTake: Boolean(currentMember)
+        && !hasSeat
+        && !occupied
+        && ((seat.seatNumber !== 1 && seat.status === "empty" && !locked)
+          || (seat.seatNumber === 1 && isOwner)
+          || (isOwner && locked)),
+      canLock: canModerate && seat.seatNumber !== 1 && !occupied,
+      canMute: canModerate && occupied && targetMember?.role === "speaker" && targetUid !== input.uid
+        && targetUid !== room.hostId,
+      canKick: Boolean(canModerate && occupied && targetMember && targetMember.role !== "host"
+        && targetUid !== input.uid && targetUid !== room.hostId)
+    };
+  });
   return {
     room: sanitizeRoom(roomSnapshot.id, room),
-    seats: seatsSnapshot.docs.map((document) => document.data()),
-    members: membersSnapshot.docs.map((document) => document.data()),
+    seats,
+    members,
+    availableSeats: seats.filter((seat) =>
+      seat.seatNumber !== 1 && seat.status === "empty" && !seat.locked
+    ).length,
     ...(inviteValid && (invite?.status === "pending" || invite?.status === "accepted")
       ? { inviteStatus: invite.status }
       : {})
@@ -388,6 +442,7 @@ export async function joinRoom(input: {
   const reference = roomRef(input.roomId);
   const membership = memberRef(input.roomId, input.uid);
   const invite = inviteRef(input.roomId, input.uid);
+  const actingHosts = reference.collection("members").where("actingHost", "==", true);
   const result = await db.runTransaction(async (transaction) => {
     const [roomSnapshot, memberSnapshot, inviteSnapshot, banSnapshot] = await Promise.all([
       transaction.get(reference),
@@ -410,20 +465,37 @@ export async function joinRoom(input: {
       && !(await passwordMatches(input.password ?? "", room.passwordHash))) {
       throw new PartyRoomServiceError("A valid room password is required.", 403, undefined, "ROOM_PASSWORD_REQUIRED");
     }
+    const actingHostSnapshot = !memberSnapshot.exists && room.hostId === input.uid
+      ? await transaction.get(actingHosts)
+      : null;
     let listenerCount = typeof room.listenerCount === "number" ? room.listenerCount : 0;
     if (!memberSnapshot.exists) {
-      listenerCount += 1;
+      const isReturningHost = room.hostId === input.uid;
+      if (!isReturningHost) listenerCount += 1;
       transaction.set(membership, {
         uid: input.uid,
         userName: name.data,
-        role: "listener",
+        role: isReturningHost ? "host" : "listener",
+        ...(isReturningHost ? { actingHost: false } : {}),
         micEnabled: false,
         joinedAt: FieldValue.serverTimestamp()
       });
-      transaction.update(reference, {
-        listenerCount,
-        updatedAt: FieldValue.serverTimestamp()
-      });
+      if (isReturningHost) {
+        for (const actingHost of actingHostSnapshot?.docs ?? []) {
+          transaction.update(actingHost.ref, { actingHost: false });
+        }
+        transaction.update(reference, {
+          listenerCount,
+          hostLeftAt: FieldValue.delete(),
+          actingHostUid: FieldValue.delete(),
+          updatedAt: FieldValue.serverTimestamp()
+        });
+      } else {
+        transaction.update(reference, {
+          listenerCount,
+          updatedAt: FieldValue.serverTimestamp()
+        });
+      }
     }
     return {
       room: sanitizeRoom(reference.id, { ...room, listenerCount }),
@@ -456,6 +528,7 @@ export async function leaveRoom(input: { roomId: string; uid: string }): Promise
   const reference = roomRef(input.roomId);
   const membership = memberRef(input.roomId, input.uid);
   const seats = seatRefs(input.roomId);
+  const moderatorsQuery = reference.collection("members").where("role", "==", "moderator");
   return db.runTransaction(async (transaction) => {
     const [roomSnapshot, memberSnapshot, ...seatSnapshots] = await Promise.all([
       transaction.get(reference),
@@ -466,7 +539,25 @@ export async function leaveRoom(input: { roomId: string; uid: string }): Promise
     const room = roomSnapshot.data() as FirebaseFirestore.DocumentData;
     let listenerCount = typeof room.listenerCount === "number" ? room.listenerCount : 0;
     if (memberSnapshot.exists) {
-      const wasInAudience = memberSnapshot.data()?.role !== "host"
+      const leavingMember = memberSnapshot.data() as FirebaseFirestore.DocumentData;
+      const isRoomOwner = room.hostId === input.uid;
+      const moderatorsSnapshot = isRoomOwner || leavingMember.actingHost === true
+        ? await transaction.get(moderatorsQuery)
+        : null;
+      const moderatorDocs = moderatorsSnapshot?.docs ?? [];
+      const moderators = moderatorDocs
+        .filter((document) => document.id !== input.uid && document.data()?.role === "moderator")
+        .sort((left, right) => {
+          const leftData = left.data();
+          const rightData = right.data();
+          const leftTime = leftData.appointedAt?.toMillis?.() ?? leftData.joinedAt?.toMillis?.() ?? 0;
+          const rightTime = rightData.appointedAt?.toMillis?.() ?? rightData.joinedAt?.toMillis?.() ?? 0;
+          return leftTime - rightTime;
+        });
+      const nextActingHost = moderators.find((document) =>
+        document.data()?.appointedBy === room.hostId
+      ) ?? moderators[0];
+      const wasInAudience = leavingMember.role !== "host"
         && !seatSnapshots.some((seat) => seat.exists && seat.data()?.userId === input.uid);
       if (wasInAudience) listenerCount = Math.max(0, listenerCount - 1);
       transaction.delete(membership);
@@ -475,6 +566,7 @@ export async function leaveRoom(input: { roomId: string; uid: string }): Promise
           transaction.update(seats[index], {
             status: "empty",
             micEnabled: false,
+            locked: false,
             userId: FieldValue.delete(),
             userName: FieldValue.delete(),
             joinedAt: FieldValue.delete()
@@ -483,8 +575,22 @@ export async function leaveRoom(input: { roomId: string; uid: string }): Promise
       }
       transaction.update(reference, {
         listenerCount,
+        ...(isRoomOwner ? { hostLeftAt: FieldValue.serverTimestamp() } : {}),
+        ...(isRoomOwner || leavingMember.actingHost === true
+          ? { actingHostUid: nextActingHost?.id ?? FieldValue.delete() }
+          : {}),
         updatedAt: FieldValue.serverTimestamp()
       });
+      if (isRoomOwner || leavingMember.actingHost === true) {
+        for (const moderator of moderatorDocs) {
+          if (moderator.data()?.actingHost === true) {
+            transaction.update(moderator.ref, { actingHost: moderator.id === nextActingHost?.id });
+          }
+        }
+        if (nextActingHost && !nextActingHost.data()?.actingHost) {
+          transaction.update(nextActingHost.ref, { actingHost: true });
+        }
+      }
     }
     return { listenerCount };
   });

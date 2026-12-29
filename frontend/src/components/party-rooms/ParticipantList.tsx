@@ -19,6 +19,7 @@ interface Participant {
   uid: string;
   name: string;
   role: "Host" | "Speaker" | "Listener" | "Tamu" | "Moderator";
+  actingHost?: boolean;
   seatNumber?: number;
   micEnabled?: boolean;
 }
@@ -42,6 +43,7 @@ export default function ParticipantList({
 }: ParticipantListProps) {
   const occupiedSeats = seats.filter((seat) => seat.status === "occupied" && seat.userId);
   const seatedUids = new Set(occupiedSeats.map((seat) => seat.userId));
+  const hostMember = members.find((member) => member.uid === room.hostId);
   const host: Participant = { uid: room.hostId, name: room.hostName, role: "Host" };
   const speakers: Participant[] = occupiedSeats
     .filter((seat) => seat.userId !== room.hostId)
@@ -60,7 +62,8 @@ export default function ParticipantList({
     .map((member) => ({
       uid: member.uid,
       name: member.userName || member.uid,
-      role: member.role === "moderator" ? "Moderator" : "Tamu"
+      role: member.role === "moderator" ? "Moderator" : "Tamu",
+      actingHost: member.actingHost
     }));
   const mayKick = (participant: Participant) =>
     canModerate
@@ -77,9 +80,9 @@ export default function ParticipantList({
           {participant.uid === currentUid ? "Kamu" : participant.name}
         </span>
         <span className={`room-participant-role room-participant-role-${participant.role.toLowerCase()}`}>
-          {participant.role}
+          {participant.actingHost ? "Host sementara" : participant.role}
         </span>
-        {canModerate && participant.seatNumber !== undefined && participant.uid !== currentUid && (
+        {canModerate && participant.role === "Speaker" && participant.seatNumber !== undefined && participant.uid !== currentUid && (
           <button
             type="button"
             className="room-participant-kick"
@@ -108,7 +111,7 @@ export default function ParticipantList({
       <div className="room-participant-groups">
         <div className="room-participant-group">
           <h3>Host</h3>
-          {renderParticipant(host)}
+          {hostMember?.role === "host" ? renderParticipant(host) : <p>Host sedang tidak berada di room.</p>}
         </div>
         <div className="room-participant-group">
           <h3>Speaker ({speakers.length})</h3>

@@ -59,7 +59,10 @@ service cloud.firestore {
           get(roomPath).data.get('hostId', '') == request.auth.uid
           || (
             exists(memberPath)
-            && get(memberPath).data.get('role', '') in ['host', 'moderator']
+            && (
+              get(memberPath).data.get('role', '') in ['host', 'moderator']
+              || get(memberPath).data.get('actingHost', false) == true
+            )
           )
         );
     }
@@ -140,12 +143,12 @@ service cloud.firestore {
       allow write: if false;
 
       match /seats/{seatNumber} {
-        allow read: if canReadPartyRoom(roomId);
+        allow read: if isPartyRoomMember(roomId);
         allow write: if false;
       }
 
       match /members/{uid} {
-        allow read: if canReadPartyRoom(roomId);
+        allow read: if isPartyRoomMember(roomId);
         allow write: if false;
       }
 
@@ -160,7 +163,7 @@ service cloud.firestore {
       }
 
       match /micRequests/{uid} {
-        allow read: if canModeratePartyRoom(roomId);
+        allow read: if isPartyRoomMember(roomId);
         allow write: if false;
       }
 

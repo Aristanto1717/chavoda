@@ -5,8 +5,8 @@ Party Rooms are backend-managed rooms with ten microphone seats. The API uses Fi
 ## Firestore schema
 
 - `rooms/{roomId}`: `id`, `name`, `description`, `category`, `type` (`public`, `password`; legacy `private` is normalized to locked visibility), `visibility` (`public` or `locked`), optional server-only `passwordHash`, `hostId`, `hostName`, fixed `seatCount: 10`, `listenerCount`, `isLive`, `rules`, `welcomeMessage`, `announcement`, timestamps.
-- `rooms/{roomId}/seats/{seatNumber}`: seat number 1–10, optional occupant `userId`/`userName`, `status` (`empty`, `occupied`, `locked`), `micEnabled`, and optional `joinedAt`. The host starts in occupied seat 1.
-- `rooms/{roomId}/members/{uid}`: Firebase UID, role (`host`, `moderator`, `speaker`, `listener`), logical `micEnabled` state, and join timestamp.
+- `rooms/{roomId}/seats/{seatNumber}`: seat number 1–10, optional occupant `userId`/`userName`, `status` (`empty`, `occupied`, `locked`), explicit `locked` and logical `micEnabled` fields, and optional `joinedAt`. The host starts in occupied seat 1.
+- `rooms/{roomId}/members/{uid}`: Firebase UID, role (`host`, `moderator`, `speaker`, `listener`), logical `micEnabled` state, join timestamp, and optional `actingHost`, `appointedBy`, and `appointedAt` fields.
 - `rooms/{roomId}/messages/{messageId}`: server-created `{ id, senderId, senderName, text, createdAt }` message; text is up to 500 characters.
 - `rooms/{roomId}/micRequests/{uid}`: Firebase UID, display name, status (`pending`, `approved`, `rejected`), request timestamp.
 - `rooms/{roomId}/invites/{uid}`: target Firebase UID, inviter UID, status (`pending`, `accepted`, `declined`, `expired`, `revoked`), creation timestamp, and `expiresAt` (24 hours after issue).
@@ -23,17 +23,19 @@ All endpoints require `Authorization: Bearer <Firebase ID token>`.
 |---|---|---|
 | `POST` | `/api/party-rooms` | Create a room; creates ten seats and host membership atomically. |
 | `GET` | `/api/party-rooms?cursor=<roomId>&category=<category>&excludeMine=true` | List live public rooms, up to 20 per page; excludes the caller's own room by default. |
-| `GET` | `/api/party-rooms/mine` | Return the caller's active hosted room, or `{ "room": null }`. |
+| `GET` | `/api/party-rooms/mine` | Return the caller's active hosted or moderated room, or `{ "room": null }`. |
 | `GET` | `/api/party-rooms/random?category=<category>&minAge=<age>&maxAge=<age>&minSpeakers=<count>&maxSpeakers=<count>` | Select a random public, non-password room matching filters; returns `{ "roomId": null }` when there is no match. |
 | `GET` | `/api/party-rooms/invites/me` | List the caller's pending, unexpired invitations. |
-| `GET` | `/api/party-rooms/:id` | Read room, seats, members, and pending mic requests. |
+| `GET` | `/api/party-rooms/:id` | Read room, seats, and members; only host/moderators receive pending mic requests. |
 | `POST` | `/api/party-rooms/:id/join` | Join as listener; password rooms accept `{ "password": "..." }`. |
-| `POST` | `/api/party-rooms/:id/leave` | Leave idempotently and clear an occupied seat if present. |
+| `POST` | `/api/party-rooms/:id/leave` | Leave idempotently and clear an occupied seat. A host leaving does not close the room. |
+| `POST` | `/api/party-rooms/:id/seats/:seatNumber/take` | A member takes an empty, unlocked seat directly; seat 1 is reserved for the room owner. |
 | `POST` | `/api/party-rooms/:id/me/mic` | Set `{ "micEnabled": true/false }` for the caller's own occupied host/moderator/speaker seat. |
 | `POST` | `/api/party-rooms/:id/mic-request` | Add or replay the caller's pending microphone request. |
 | `POST` | `/api/party-rooms/:id/mic-requests/:uid/approve` | Host/moderator allocates an available seat and assigns speaker role. |
 | `POST` | `/api/party-rooms/:id/mic-requests/:uid/reject` | Host/moderator rejects a pending request. |
 | `POST` | `/api/party-rooms/:id/seats/:seatNumber/lock` | Host/moderator sets `{ "locked": true/false }` on an empty seat. |
+| `POST` | `/api/party-rooms/:id/lock` | Host or acting host sets `{ "locked": true/false }` to change room visibility. |
 | `POST` | `/api/party-rooms/:id/seats/:seatNumber/mute` | Host/moderator sets `{ "muted": true/false }` on an occupied seat. |
 | `POST` | `/api/party-rooms/:id/members/:uid/kick` | Host/moderator removes a member; defaults to banning, optional `{ "ban": false }`. |
 | `POST` | `/api/party-rooms/:id/moderators` | Host appoints `{ "uid": "<member Firebase UID>" }`. |
@@ -52,42 +54,45 @@ Room creation accepts `name`, optional `description`, `category` (`musik`, `game
 
 The `/rooms/[roomId]` page uses a dark-purple layout with the room header and announcement, a responsive five-column by two-row microphone grid, a separate participant list, room chat, and bottom controls. Seat 1 is reserved for the host; seats 2–10 are for speakers. Missing seat records render as empty positions so the grid always contains exactly ten seats, and listeners never appear in microphone seats. Joined listeners are shown with the `Tamu` badge. Locked invitees can accept/decline from the room page or the notification center.
 
-Listeners can request a microphone; hosts/moderators can approve or reject requests, mute speakers, kick members, and lock/unlock empty seats. Hosts/moderators can invite by Firebase UID, username, or Chavoda ID; invitees receive an in-app notification and invitations expire after 24 hours. Room details, pending requests, and chat refresh every three seconds while the tab is visible. Chat reads and writes are restricted to room members; messages are limited to 500 characters, support cursor pagination, and sending is rate limited. Initial loading, load failure, and refresh failure are surfaced in the UI.
+Members can take any available unlocked microphone seat directly; taking a seat changes a listener to speaker in the same Firestore transaction. If no speaker seat is open, a listener can raise a hand and queue a mic request. The app-level room session polls room state every three seconds while visible and stays alive when the room page is minimized; the mini player can restore the room or leave it. Hosts/moderators can approve or reject queued requests, mute speakers, kick members, and lock/unlock empty seats. The host can lock/unlock room visibility; the acting host can do so while the owner is away. Hosts/moderators can invite by Firebase UID, username, or Chavoda ID; invitees receive an in-app notification and invitations expire after 24 hours. Room detail and chat refresh every three seconds while the tab is visible; only host/moderators receive requests through the room detail endpoint. Chat reads and writes are restricted to room members; messages are limited to 500 characters, support cursor pagination, and sending is rate limited. Initial loading, load failure, and refresh failure are surfaced in the UI.
 
 The dashboard and Explore show the active hosted room in `Room Saya`, with open/close actions and an invite form for locked rooms. Explore's public Party Room list omits the caller's own room. `Room Acak` filters by category, host age, and occupied microphone seats. A selected password room opens its password prompt rather than bypassing the password.
 
-Mic controls update only the caller's logical `micEnabled` state; moderator mute controls update another seated speaker's state. Since LiveKit is disabled/stubbed, neither action connects to audio or grants a client permission to publish audio. Raise Hand submits the existing mic request flow, Gifts links to the gift page, More contains room rules and moderation/host actions, and Leave Room uses the room membership lifecycle.
+Mic controls update only the caller's logical `micEnabled` state; moderator mute controls update another seated speaker's state. Since LiveKit is disabled/stubbed, neither action connects to audio or grants a client permission to publish audio. An open seat is taken directly; Raise Hand only submits a request when seats 2–10 are occupied or locked. Gifts links to the gift page, More contains room rules and moderation/host actions, and Leave Room uses the room membership lifecycle.
 
 ## Business rules
 
 - Seat 1 belongs to the host; maximum simultaneous speakers is ten (host plus nine others).
 - A host may have only one live Party Room. Creation checks `rooms` for a live room owned by that host and atomically creates a per-host lock; a second active room returns `409` with the active `roomId` when available. Close the existing room using `POST /api/party-rooms/:id/close` before creating another. Closing clears the host lock.
-- Seat allocation and speaker-role change happen in one Firestore transaction. Locked or occupied seats are never allocated.
-- A listener joins the room before submitting a mic request. The request stays pending until a host/moderator approves or rejects it. If all seats are occupied/locked, it remains queued and approval returns `409` until a seat is available.
+- Seat allocation and speaker-role change happen in one Firestore transaction. A member can occupy only one seat. Seat 1 is owner-only; a moderator or speaker can take another unlocked empty seat, and the host may also take a locked empty seat.
+- A listener joins the room before submitting a mic request. If any speaker seat (2–10) is empty and unlocked, the request returns `409 SEAT_AVAILABLE` and the listener should take that seat. Requests are idempotent and queue only when all speaker seats are occupied or locked. Approval allocates only an unlocked empty seat from 2–10 and returns `409` while none is available.
 - Join and leave are idempotent by Firebase UID membership: repeated join does not increment `listenerCount` again, and repeated leave does not decrement it again.
-- Banned users cannot rejoin. A kick clears any occupied seat and, by default, records a ban. Any member, including the host, can leave; closing a room is a separate host action.
+- Banned users cannot rejoin. A kick clears any occupied seat and, by default, records a ban. Any member, including the host, can leave. Host leave removes the host membership and clears seat 1 while leaving `isLive` unchanged; the first moderator appointed by the host becomes acting host. The owner can rejoin as host and take seat 1; this clears the acting-host flag. Closing a room remains an explicit owner action.
 - Every authorization rule is enforced by the backend; hiding a control in the UI is not authorization.
 - Only the host, moderator, or speaker can set their own mic state, and only for their own occupied seat. Listeners cannot toggle a microphone.
 - Only host/moderators can mute another occupied speaker, lock/unlock empty seats, approve/reject mic requests, kick members, or invite users. A target host cannot be muted or kicked; self-kick is invalid. Muting another user is separate from self-mic.
-- Only the host can appoint moderators or close the room. A moderator cannot appoint another moderator.
+- Only the host or acting host can appoint moderators; only the room owner can close the room. A regular moderator cannot appoint another moderator or change room visibility.
 - Closed rooms reject join and mic-request actions. Existing legacy `/api/voice/rooms` endpoints and the `voice_rooms` collection remain separate.
 - Invite lookups resolve usernames/Chavoda IDs to Firebase UIDs; membership and invitation documents always use the Firebase UID as identity. Invitation create/accept/decline/revoke and locked-room access are checked by the backend, not by UI state.
-- Firestore client writes remain denied for Party Room documents, nested data, invite notifications, and audit records. Rules allow room reads only to signed-in users for public rooms and to the host/member/valid invitee for locked rooms; chat, invites, mic requests, and bans have narrower read rules.
+- Firestore client writes remain denied for Party Room documents, nested data, invite notifications, and audit records. Room reads are limited to signed-in users for public rooms and to the host/member/valid invitee for locked rooms. Seats, members, mic requests, and messages are readable only by members; invites are readable by the invitee and host/moderators.
 
 ## Permission matrix
 
-| Action | Host | Moderator | Speaker | Listener |
-|---|---:|---:|---:|---:|
-| Toggle own mic state (occupied seat required) | Yes | Yes | Yes | No |
-| Mute/unmute another seated speaker | Yes | Yes | No | No |
-| Lock/unlock an empty seat | Yes | Yes | No | No |
-| Approve/reject mic request | Yes | Yes | No | No |
-| Kick another room member (never host/self) | Yes | Yes | No | No |
-| Invite a user | Yes | Yes | No | No |
-| Appoint moderator | Yes | No | No | No |
-| Leave room | Yes | Yes | Yes | Yes |
+| Action | Host | Acting host | Moderator | Speaker | Listener |
+|---|---:|---:|---:|---:|---:|
+| Toggle own mic state (occupied seat required) | Yes | Yes | Yes | Yes | No |
+| Take an empty, unlocked seat (seat 1 owner-only) | Yes | Yes (except seat 1) | Yes (except seat 1) | Yes (except seat 1) | Yes (except seat 1) |
+| Mute/unmute another seated speaker | Yes | Yes | Yes | No | No |
+| Lock/unlock an empty seat | Yes | Yes | Yes | No | No |
+| Approve/reject mic request | Yes | Yes | Yes | No | No |
+| Kick another room member (never host/self) | Yes | Yes | Yes | No | No |
+| Invite a user | Yes | Yes | Yes | No | No |
+| Lock/unlock room visibility | Yes | Yes | No | No | No |
+| Appoint moderator | Yes | Yes | No | No | No |
+| Close room | Yes | No | No | No | No |
+| Leave room | Yes | Yes | Yes | Yes | Yes |
 
-`POST /me/mic` only changes the caller's seat and member `micEnabled` fields. `POST /seats/:seatNumber/mute` is a moderation action: it changes another speaker's mic state, rejects attempts to mute the host, and writes a moderation audit entry. All moderation actions return `403` for unauthorized roles; invalid targets use `400`, while missing rooms, seats, or users use `404`.
+`POST /me/mic` only changes the caller's seat and member `micEnabled` fields. `POST /seats/:seatNumber/mute` is a moderation action: it changes another speaker's mic state, rejects attempts to mute the host, and writes a moderation audit entry. Seat takes and denials, mic requests blocked by an available seat, seat/room locks, invite creation, approvals, and other moderation actions are audited. All moderation actions return `403` for unauthorized roles; invalid targets use `400`, while missing rooms, seats, or users use `404`.
 
 ## Firestore indexes and deployment
 
@@ -97,14 +102,15 @@ The checked-in indexes include room discovery/visibility, host active-room looku
 firebase deploy --only firestore:indexes
 ```
 
-Rules are also updated in `firebase/firestore.rules` and may be deployed separately with `firebase deploy --only firestore:rules`. Neither command was run as part of this change.
+Rules are also updated in `firebase/firestore.rules` and may be deployed separately with `firebase deploy --only firestore:rules`. No production deployment was run as part of this change.
 
 ## Mic request flow
 
 1. The user joins the room and is added as a `listener`.
-2. `POST /mic-request` creates a pending request keyed by that user's Firebase UID. Repeated requests while pending return the same pending request.
-3. The room detail endpoint exposes pending requests to the room UI.
-4. A host/moderator approves. A Firestore transaction reads room membership, ban/request state, and all ten seats, chooses the first `empty` seat, marks it occupied, updates the member role to `speaker`, and marks the request approved atomically.
-5. If no seat is available, approval returns `409`; the request stays pending until capacity is available or a moderator rejects it.
+2. If any speaker seat (2–10) is empty and unlocked, use `POST /seats/:seatNumber/take`; `POST /mic-request` instead returns `409 SEAT_AVAILABLE`.
+3. If all speaker seats are occupied or locked, `POST /mic-request` creates/replays a pending request keyed by Firebase UID.
+4. The room detail endpoint exposes pending requests to room members; the UI presents approve/reject actions only to host/moderators.
+5. A host/moderator approves. A Firestore transaction reads room membership, ban/request state, and all ten seats, chooses the first unlocked empty seat from 2–10, marks it occupied, updates the member role to `speaker`, and marks the request approved atomically.
+6. If no unlocked seat is available, approval returns `409`; the request stays pending until capacity is available or a moderator rejects it.
 
 No LiveKit credentials or tokens are needed for seat management. LiveKit integration remains a future step.

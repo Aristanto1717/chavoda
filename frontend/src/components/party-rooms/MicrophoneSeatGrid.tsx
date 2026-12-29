@@ -12,6 +12,7 @@ interface MicrophoneSeatGridProps {
   requestPending: boolean;
   busy: boolean;
   onRequestMic: () => void;
+  onTakeSeat: (seatNumber: number) => void;
   onMute: (seatNumber: number, muted: boolean) => void;
   onKick: (uid: string) => void;
   onLock: (seatNumber: number, locked: boolean) => void;

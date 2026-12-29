@@ -156,6 +156,11 @@ export interface PartyRoomSeat {
   userName?: string;
   status: PartySeatStatus;
   micEnabled: boolean;
+  locked?: boolean;
+  canTake?: boolean;
+  canLock?: boolean;
+  canMute?: boolean;
+  canKick?: boolean;
   joinedAt?: unknown;
 }
 
@@ -164,6 +169,7 @@ export interface PartyRoomMember {
   role: PartyRoomRole;
   userName?: string;
   micEnabled?: boolean;
+  actingHost?: boolean;
   joinedAt?: unknown;
 }
 
@@ -191,6 +197,7 @@ export interface PartyRoomDetail {
   room: PartyRoom;
   seats: PartyRoomSeat[];
   members: PartyRoomMember[];
+  availableSeats: number;
   micRequests: PartyMicRequest[];
   inviteStatus?: "pending" | "accepted";
 }
@@ -774,6 +781,29 @@ export async function createPartyRoom(input: CreatePartyRoomInput): Promise<Part
 
 export async function getPartyRoom(id: string): Promise<PartyRoomDetail> {
   return apiFetch<PartyRoomDetail>(`/api/party-rooms/${encodeURIComponent(id)}`, { method: "GET" });
+}
+
+export async function takePartyRoomSeat(id: string, seatNumber: number): Promise<{
+  ok: true;
+  seatNumber: number;
+  role: PartyRoomRole;
+  alreadyTaken: boolean;
+}> {
+  return apiFetch(`/api/party-rooms/${encodeURIComponent(id)}/seats/${seatNumber}/take`, {
+    method: "POST",
+    body: "{}"
+  });
+}
+
+export async function setPartyRoomLocked(id: string, locked: boolean): Promise<{
+  ok: true;
+  roomId: string;
+  visibility: PartyRoomVisibility;
+}> {
+  return apiFetch(`/api/party-rooms/${encodeURIComponent(id)}/lock`, {
+    method: "POST",
+    body: JSON.stringify({ locked })
+  });
 }
 
 export async function getPartyRoomMessages(id: string, cursor?: string): Promise<PartyRoomMessagesPage> {
