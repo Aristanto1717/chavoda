@@ -1,7 +1,7 @@
 rules_version = '2';
 
 // FINANCIAL BOUNDARY: frontend tidak boleh write users/wallets/rewards/ledger,
-// gift_transactions, withdrawal_requests, voice_rooms, match_queue, notifications,
+// gift_transactions, withdrawal_requests, voice_rooms/rooms, match_queue, notifications,
 // atau audit_logs. Semua mutasi sensitif dilakukan oleh backend Firebase Admin SDK.
 // This boundary is intentionally read-only for every client write.
 service cloud.firestore {

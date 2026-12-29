@@ -1,0 +1,319 @@
+import express, { type NextFunction, type Request, type Response } from "express";
+import request from "supertest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const state = vi.hoisted(() => ({
+  documents: new Map<string, Record<string, unknown>>(),
+  roomSequence: 0,
+  transactionTail: Promise.resolve()
+}));
+
+vi.mock("../../backend/src/lib/firebaseAdmin.js", () => {
+  const snapshot = (path: string) => {
+    const data = state.documents.get(path);
+    return {
+      id: path.split("/").pop(),
+      exists: Boolean(data),
+      data: () => data ? { ...data } : undefined,
+      ref: { path }
+    };
+  };
+  const query = (collectionPath: string, filters: Array<[string, unknown]> = [], order?: [string, "asc" | "desc"], limit = Infinity, cursor?: string) => ({
+    where: (field: string, _operator: string, value: unknown) => query(collectionPath, [...filters, [field, value]], order, limit, cursor),
+    orderBy: (field: string, direction: "asc" | "desc" = "asc") => query(collectionPath, filters, [field, direction], limit, cursor),
+    limit: (value: number) => query(collectionPath, filters, order, value, cursor),
+    startAfter: (document: { id?: string }) => query(collectionPath, filters, order, limit, document.id),
+    get: async () => {
+      let entries = [...state.documents.entries()]
+        .filter(([path]) => path.startsWith(`${collectionPath}/`) && !path.slice(collectionPath.length + 1).includes("/"))
+        .filter(([, data]) => filters.every(([field, value]) => data[field] === value));
+      if (order) {
+        const [field, direction] = order;
+        entries.sort((left, right) => {
+          const leftValue = left[1][field];
+          const rightValue = right[1][field];
+          const comparison = typeof leftValue === "number" && typeof rightValue === "number"
+            ? leftValue - rightValue
+            : String(leftValue ?? "").localeCompare(String(rightValue ?? ""));
+          return direction === "asc" ? comparison : -comparison;
+        });
+      }
+      if (cursor) {
+        const cursorIndex = entries.findIndex(([path]) => path.endsWith(`/${cursor}`));
+        if (cursorIndex >= 0) entries = entries.slice(cursorIndex + 1);
+      }
+      return { docs: entries.slice(0, limit).map(([path]) => snapshot(path)), empty: entries.length === 0 };
+    }
+  });
+  const reference = (path: string) => ({
+    path,
+    id: path.split("/").pop()!,
+    collection: (name: string) => collection(`${path}/${name}`),
+    get: async () => snapshot(path),
+    set: async (data: Record<string, unknown>) => { state.documents.set(path, { ...data }); },
+    update: async (data: Record<string, unknown>) => {
+      const current = state.documents.get(path) ?? {};
+      for (const [key, value] of Object.entries(data)) {
+        if (typeof value === "object" && value !== null && "__deleteField" in value) delete current[key];
+        else current[key] = value;
+      }
+      state.documents.set(path, current);
+    },
+    delete: async () => { state.documents.delete(path); }
+  });
+  const collection = (path: string) => ({
+    doc: (id?: string) => {
+      if (!id) state.roomSequence += 1;
+      return reference(`${path}/${id ?? `room-${state.roomSequence}`}`);
+    },
+    ...query(path)
+  });
+  const db = {
+    collection,
+    runTransaction: async (callback: (transaction: {
+      get: (ref: { path: string }) => Promise<ReturnType<typeof snapshot>>;
+      set: (ref: { path: string }, data: Record<string, unknown>) => void;
+      update: (ref: { path: string }, data: Record<string, unknown>) => void;
+      delete: (ref: { path: string }) => void;
+    }) => unknown) => {
+      const previous = state.transactionTail;
+      let release = () => {};
+      state.transactionTail = new Promise<void>((resolve) => { release = resolve; });
+      await previous;
+      const writes: Array<{ operation: "set" | "update" | "delete"; path: string; data: Record<string, unknown> }> = [];
+      const transaction = {
+        get: async (ref: { path: string }) => snapshot(ref.path),
+        set: (ref: { path: string }, data: Record<string, unknown>) => writes.push({ operation: "set", path: ref.path, data }),
+        update: (ref: { path: string }, data: Record<string, unknown>) => writes.push({ operation: "update", path: ref.path, data }),
+        delete: (ref: { path: string }) => writes.push({ operation: "delete", path: ref.path, data: {} })
+      };
+      try {
+        const result = await callback(transaction);
+        for (const write of writes) {
+          if (write.operation === "delete") state.documents.delete(write.path);
+          else if (write.operation === "set") state.documents.set(write.path, { ...write.data });
+          else {
+            const current = state.documents.get(write.path) ?? {};
+            for (const [key, value] of Object.entries(write.data)) {
+              if (typeof value === "object" && value !== null && "__deleteField" in value) delete current[key];
+              else current[key] = value;
+            }
+            state.documents.set(write.path, current);
+          }
+        }
+        return result;
+      } finally {
+        release();
+      }
+    }
+  };
+  return {
+    db,
+    FieldValue: {
+      serverTimestamp: () => "SERVER_TIMESTAMP",
+      delete: () => ({ __deleteField: true })
+    }
+  };
+});
+
+vi.mock("../../backend/src/middleware/auth.js", () => ({
+  requireAuth: (req: Request & { user?: unknown }, res: Response, next: NextFunction) => {
+    const token = (req.header("authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
+    if (!token) {
+      res.status(401).json({ error: "Missing bearer token" });
+      return;
+    }
+    (req as unknown as { user: { uid: string } }).user = { uid: token };
+    next();
+  }
+}));
+
+import partyRoomRouter from "../../backend/src/routes/partyRoom.js";
+
+const app = express();
+app.use(express.json());
+app.use("/api/party-rooms", partyRoomRouter);
+
+function asUser(uid: string) {
+  return { Authorization: `Bearer ${uid}` };
+}
+
+async function createRoom(host = "host", extra: Record<string, unknown> = {}) {
+  return request(app)
+    .post("/api/party-rooms")
+    .set(asUser(host))
+    .send({ name: "QA Party", category: "ngobrol", ...extra });
+}
+
+async function join(roomId: string, uid: string, body: Record<string, unknown> = {}) {
+  return request(app).post(`/api/party-rooms/${roomId}/join`).set(asUser(uid)).send(body);
+}
+
+async function requestMic(roomId: string, uid: string) {
+  return request(app).post(`/api/party-rooms/${roomId}/mic-request`).set(asUser(uid)).send();
+}
+
+async function approve(roomId: string, uid: string, actor = "host") {
+  return request(app)
+    .post(`/api/party-rooms/${roomId}/mic-requests/${uid}/approve`)
+    .set(asUser(actor))
+    .send();
+}
+
+beforeEach(() => {
+  state.documents.clear();
+  state.roomSequence = 0;
+  state.transactionTail = Promise.resolve();
+});
+
+describe("party rooms", () => {
+  it("creates a host seat and nine empty seats", async () => {
+    const response = await createRoom();
+    expect(response.status).toBe(201);
+    expect(response.body.passwordHash).toBeUndefined();
+    expect(state.documents.get(`rooms/${response.body.roomId}`)?.listenerCount).toBe(0);
+    const detail = await request(app).get(`/api/party-rooms/${response.body.id}`).set(asUser("host"));
+    expect(detail.status).toBe(200);
+    expect(detail.body.seats).toHaveLength(10);
+    expect(detail.body.seats[0]).toMatchObject({ seatNumber: 1, userId: "host", status: "occupied" });
+    expect(detail.body.seats.slice(1).every((seat: { status: string }) => seat.status === "empty")).toBe(true);
+    expect(detail.body.members).toHaveLength(1);
+    expect(detail.body.members[0]).toMatchObject({ uid: "host", role: "host" });
+  });
+
+  it("joins listeners idempotently and increments listener count once", async () => {
+    const created = await createRoom();
+    const first = await join(created.body.id, "listener");
+    const replay = await join(created.body.id, "listener");
+    expect(first.status).toBe(200);
+    expect(replay.body.alreadyJoined).toBe(true);
+    expect(replay.body.room.listenerCount).toBe(1);
+  });
+
+  it("leaves idempotently and does not decrement the count twice", async () => {
+    const created = await createRoom();
+    await join(created.body.id, "listener");
+    const first = await request(app).post(`/api/party-rooms/${created.body.id}/leave`).set(asUser("listener")).send();
+    const replay = await request(app).post(`/api/party-rooms/${created.body.id}/leave`).set(asUser("listener")).send();
+    expect(first.status).toBe(200);
+    expect(replay.body.listenerCount).toBe(0);
+    const detail = await request(app).get(`/api/party-rooms/${created.body.id}`).set(asUser("host"));
+    expect(detail.body.members.some((member: { uid: string }) => member.uid === "listener")).toBe(false);
+  });
+
+  it("clears a speaker's seat when they leave", async () => {
+    const created = await createRoom();
+    await join(created.body.roomId, "speaker");
+    await requestMic(created.body.roomId, "speaker");
+    await approve(created.body.roomId, "speaker");
+    const leave = await request(app).post(`/api/party-rooms/${created.body.roomId}/leave`).set(asUser("speaker")).send();
+    const detail = await request(app).get(`/api/party-rooms/${created.body.roomId}`).set(asUser("host"));
+    expect(leave.status).toBe(200);
+    expect(detail.body.seats[1]).toMatchObject({ status: "empty", micEnabled: false });
+    expect(detail.body.members.some((member: { uid: string }) => member.uid === "speaker")).toBe(false);
+  });
+
+  it("approves a microphone request into an open seat and assigns speaker role", async () => {
+    const created = await createRoom();
+    await join(created.body.id, "speaker");
+    expect((await requestMic(created.body.id, "speaker")).status).toBe(201);
+    const approval = await approve(created.body.id, "speaker");
+    expect(approval.status).toBe(200);
+    expect(approval.body).toMatchObject({ seatNumber: 2, role: "speaker" });
+    const detail = await request(app).get(`/api/party-rooms/${created.body.id}`).set(asUser("host"));
+    expect(detail.body.seats[1]).toMatchObject({ userId: "speaker", status: "occupied" });
+    expect(detail.body.members.find((member: { uid: string }) => member.uid === "speaker").role).toBe("speaker");
+  });
+
+  it("queues mic requests when all ten speaker seats are occupied and refuses approval", async () => {
+    const created = await createRoom();
+    for (let index = 1; index <= 10; index += 1) {
+      const uid = `user-${index}`;
+      await join(created.body.id, uid);
+      await requestMic(created.body.id, uid);
+      if (index < 10) expect((await approve(created.body.id, uid)).status).toBe(200);
+    }
+    const queued = await request(app).post(`/api/party-rooms/${created.body.id}/mic-request`).set(asUser("user-10")).send();
+    expect(queued.body.queued).toBe(true);
+    expect((await approve(created.body.id, "user-10")).status).toBe(409);
+  });
+
+  it("kicks a speaker, clears their seat, and bans them from rejoining", async () => {
+    const created = await createRoom();
+    await join(created.body.id, "speaker");
+    await requestMic(created.body.id, "speaker");
+    await approve(created.body.id, "speaker");
+    const kicked = await request(app)
+      .post(`/api/party-rooms/${created.body.id}/members/speaker/kick`)
+      .set(asUser("host"))
+      .send();
+    expect(kicked.status).toBe(200);
+    expect(kicked.body.banned).toBe(true);
+    const detail = await request(app).get(`/api/party-rooms/${created.body.id}`).set(asUser("host"));
+    expect(detail.body.seats[1]).toMatchObject({ status: "empty", micEnabled: false });
+    expect((await join(created.body.id, "speaker")).status).toBe(403);
+  });
+
+  it("does not allocate a locked seat", async () => {
+    const created = await createRoom();
+    await join(created.body.id, "speaker");
+    await requestMic(created.body.id, "speaker");
+    const locked = await request(app)
+      .post(`/api/party-rooms/${created.body.id}/seats/2/lock`)
+      .set(asUser("host"))
+      .send({ locked: true });
+    expect(locked.status).toBe(200);
+    expect((await approve(created.body.id, "speaker")).body.seatNumber).toBe(3);
+    const detail = await request(app).get(`/api/party-rooms/${created.body.id}`).set(asUser("host"));
+    expect(detail.body.seats[1].status).toBe("locked");
+  });
+
+  it("requires and verifies password-room passwords without exposing the hash", async () => {
+    const created = await createRoom("host", { type: "password", password: "safe-room-pass" });
+    expect(created.body.passwordHash).toBeUndefined();
+    const persistedRoom = state.documents.get(`rooms/${created.body.roomId}`);
+    expect(persistedRoom?.passwordHash).toEqual(expect.any(String));
+    expect(JSON.stringify(persistedRoom)).not.toContain("safe-room-pass");
+    expect((await request(app).get(`/api/party-rooms/${created.body.roomId}`).set(asUser("stranger"))).status).toBe(403);
+    expect((await join(created.body.roomId, "listener")).status).toBe(403);
+    expect((await join(created.body.roomId, "listener", { password: "wrong-password" })).status).toBe(403);
+    expect((await join(created.body.roomId, "listener", { password: "safe-room-pass" })).status).toBe(200);
+  });
+
+  it("lists only live public rooms", async () => {
+    const publicRoom = await createRoom();
+    await createRoom("host", { type: "private" });
+    const response = await request(app).get("/api/party-rooms").set(asUser("host"));
+    expect(response.status).toBe(200);
+    expect(response.body.rooms.map((room: { id: string }) => room.id)).toEqual([publicRoom.body.roomId]);
+  });
+
+  it("rejects private joins without an invitation", async () => {
+    const created = await createRoom("host", { type: "private" });
+    expect((await join(created.body.roomId, "listener")).status).toBe(403);
+    expect((await request(app).get(`/api/party-rooms/${created.body.roomId}`).set(asUser("listener"))).status).toBe(403);
+  });
+
+  it("serializes concurrent approvals so users cannot occupy the same seat", async () => {
+    const created = await createRoom();
+    for (let index = 1; index <= 8; index += 1) {
+      const uid = `speaker-${index}`;
+      await join(created.body.id, uid);
+      await requestMic(created.body.id, uid);
+      expect((await approve(created.body.id, uid)).status).toBe(200);
+    }
+    for (const uid of ["last-a", "last-b"]) {
+      await join(created.body.id, uid);
+      await requestMic(created.body.id, uid);
+    }
+    const approvals = await Promise.all([
+      approve(created.body.id, "last-a"),
+      approve(created.body.id, "last-b")
+    ]);
+    expect(approvals.map((response) => response.status).sort()).toEqual([200, 409]);
+    const detail = await request(app).get(`/api/party-rooms/${created.body.id}`).set(asUser("host"));
+    const occupiedSeats = detail.body.seats.filter((seat: { status: string }) => seat.status === "occupied");
+    expect(occupiedSeats).toHaveLength(10);
+    expect(new Set(occupiedSeats.map((seat: { userId: string }) => seat.userId)).size).toBe(10);
+  });
+});

@@ -2,16 +2,20 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Plus, Search, Users } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAppServices } from "@/components/layout/AppShell";
 import { PageTitle } from "@/components/ui/ChavodaUI";
-import { createChatThread, createRoom, discoverUsers, getVoiceCategories, joinRoom, listRooms, sendFriendRequest, type DiscoverUser, type VoiceCategory, type VoiceRoom } from "@/lib/api";
+import { createChatThread, createRoom, discoverUsers, getVoiceCategories, joinRoom, listPartyRooms, listRooms, sendFriendRequest, type DiscoverUser, type PartyRoom, type VoiceCategory, type VoiceRoom } from "@/lib/api";
 
 
 export default function ExplorePage() {
 	const router = useRouter();
 	const { notify } = useAppServices();
 	const [rooms, setRooms] = useState<VoiceRoom[]>([]);
+	const [partyRooms, setPartyRooms] = useState<PartyRoom[]>([]);
+	const [partyRoomCursor, setPartyRoomCursor] = useState<string | null>(null);
+	const [partyRoomsLoading, setPartyRoomsLoading] = useState(true);
 	const [category, setCategory] = useState<VoiceCategory | undefined>();
 	const [search, setSearch] = useState("");
 	const [loading, setLoading] = useState(true);
@@ -58,8 +62,29 @@ export default function ExplorePage() {
 			.then(setRooms)
 			.catch(() => setRooms([]))
 			.finally(() => setLoading(false));
+		void listPartyRooms()
+			.then((result) => {
+				setPartyRooms(result.rooms);
+				setPartyRoomCursor(result.nextCursor);
+			})
+			.catch((error: unknown) => notify(error instanceof Error ? error.message : "Party room belum dapat dimuat"))
+			.finally(() => setPartyRoomsLoading(false));
 		void getVoiceCategories().then(setCategories).catch(() => setCategories([]));
-	}, []);
+	}, [notify]);
+
+	async function loadMorePartyRooms() {
+		if (!partyRoomCursor || partyRoomsLoading) return;
+		setPartyRoomsLoading(true);
+		try {
+			const result = await listPartyRooms(partyRoomCursor);
+			setPartyRooms((current) => [...current, ...result.rooms]);
+			setPartyRoomCursor(result.nextCursor);
+		} catch (error) {
+			notify(error instanceof Error ? error.message : "Party room belum dapat dimuat");
+		} finally {
+			setPartyRoomsLoading(false);
+		}
+	}
 
 	async function submitRoom(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
@@ -130,6 +155,28 @@ export default function ExplorePage() {
 				title="Jelajahi room"
 				subtitle="Masuk, dengarkan, dan ikut ngobrol."
 			/>
+			<section className="party-room-section">
+				<div className="section-row">
+					<h2>Party Room</h2>
+					<Link className="party-create-link" href="/rooms/create"><Plus size={15} /> Buat Room</Link>
+				</div>
+				<p className="party-room-intro">Ngobrol bareng dengan hingga 10 kursi mikrofon.</p>
+				<div className="party-room-list">
+					{partyRoomsLoading && partyRooms.length === 0 ? <div className="transaction-state">Memuat party room...</div>
+						: partyRooms.length === 0 ? <div className="empty-state"><strong>Belum ada party room</strong><small>Buat room publik pertama untuk mulai ngobrol.</small></div>
+							: partyRooms.map((room) => (
+								<article className="party-room-card" key={room.id}>
+									<div className="party-room-card-info">
+										<strong>{room.name}</strong>
+										<small>{room.description || room.category}</small>
+										<span>{room.category} · {room.listenerCount} pendengar · 10 kursi</span>
+									</div>
+									<Link href={`/rooms/${encodeURIComponent(room.id)}`}>Buka</Link>
+								</article>
+							))}
+				</div>
+				{partyRoomCursor && <button className="room-leave-button" type="button" disabled={partyRoomsLoading} onClick={() => void loadMorePartyRooms()}>{partyRoomsLoading ? "Memuat..." : "Muat party room lainnya"}</button>}
+			</section>
 			<label className="search-box"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari room atau topik" /></label>
 			<div className="filter-row"><button className={category === undefined ? "filter-active" : ""} onClick={() => { setCategory(undefined); void refreshRooms(undefined); }}>Semua</button>{categories.map((item) => <button key={item} className={category === item ? "filter-active" : ""} onClick={() => { setCategory(item); void refreshRooms(item); }}>{item}</button>)}</div>
 			<button className="create-room-card" onClick={() => setModalOpen(true)}>

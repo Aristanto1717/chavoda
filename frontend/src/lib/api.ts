@@ -121,6 +121,74 @@ export interface CreateRoomInput {
   category: VoiceCategory;
 }
 
+export type PartyRoomCategory = "musik" | "game" | "ngobrol" | "edukasi" | "lainnya";
+export type PartyRoomType = "public" | "private" | "password";
+export type PartyRoomRole = "host" | "moderator" | "speaker" | "listener";
+export type PartySeatStatus = "empty" | "occupied" | "locked";
+
+export interface PartyRoom {
+  id: string;
+  name: string;
+  description: string;
+  category: PartyRoomCategory;
+  type: PartyRoomType;
+  hostId: string;
+  hostName: string;
+  seatCount: 10;
+  listenerCount: number;
+  isLive: boolean;
+  rules?: string;
+  welcomeMessage?: string;
+  announcement?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface PartyRoomSeat {
+  seatNumber: number;
+  userId?: string;
+  userName?: string;
+  status: PartySeatStatus;
+  micEnabled: boolean;
+  joinedAt?: unknown;
+}
+
+export interface PartyRoomMember {
+  uid: string;
+  role: PartyRoomRole;
+  joinedAt?: unknown;
+}
+
+export interface PartyMicRequest {
+  uid: string;
+  userName: string;
+  status: "pending" | "approved" | "rejected";
+  requestedAt?: unknown;
+}
+
+export interface PartyRoomDetail {
+  room: PartyRoom;
+  seats: PartyRoomSeat[];
+  members: PartyRoomMember[];
+  micRequests: PartyMicRequest[];
+}
+
+export interface PartyRoomsPage {
+  rooms: PartyRoom[];
+  nextCursor: string | null;
+}
+
+export interface CreatePartyRoomInput {
+  name: string;
+  description?: string;
+  category: PartyRoomCategory;
+  type?: PartyRoomType;
+  password?: string;
+  rules?: string;
+  welcomeMessage?: string;
+  announcement?: string;
+}
+
 export interface MatchStatus {
   status: "waiting" | "matched" | "idle";
   roomId?: string;
@@ -601,6 +669,91 @@ export async function heartbeatRoom(id: string): Promise<{ ok: true; awarded: bo
 
 export async function getRoomToken(id: string): Promise<RoomTokenResponse> {
   return apiFetch<RoomTokenResponse>(`/api/voice/rooms/${encodeURIComponent(id)}/token`, { method: "GET" });
+}
+
+export async function listPartyRooms(cursor?: string): Promise<PartyRoomsPage> {
+  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+  const result = await apiFetch<PartyRoomsPage>(`/api/party-rooms${query}`, { method: "GET" });
+  return {
+    rooms: Array.isArray(result.rooms) ? result.rooms : [],
+    nextCursor: typeof result.nextCursor === "string" ? result.nextCursor : null
+  };
+}
+
+export async function createPartyRoom(input: CreatePartyRoomInput): Promise<PartyRoom> {
+  return apiFetch<PartyRoom>("/api/party-rooms", { method: "POST", body: JSON.stringify(input) });
+}
+
+export async function getPartyRoom(id: string): Promise<PartyRoomDetail> {
+  return apiFetch<PartyRoomDetail>(`/api/party-rooms/${encodeURIComponent(id)}`, { method: "GET" });
+}
+
+export async function joinPartyRoom(id: string, password?: string): Promise<{ room: PartyRoom; alreadyJoined: boolean }> {
+  return apiFetch(`/api/party-rooms/${encodeURIComponent(id)}/join`, {
+    method: "POST",
+    body: JSON.stringify(password === undefined ? {} : { password })
+  });
+}
+
+export async function leavePartyRoom(id: string): Promise<{ ok: true; listenerCount: number }> {
+  return apiFetch(`/api/party-rooms/${encodeURIComponent(id)}/leave`, { method: "POST", body: "{}" });
+}
+
+export async function requestPartyRoomMic(id: string): Promise<{ request: PartyMicRequest; queued: boolean; alreadyRequested: boolean }> {
+  return apiFetch(`/api/party-rooms/${encodeURIComponent(id)}/mic-request`, { method: "POST", body: "{}" });
+}
+
+export async function approvePartyRoomMic(id: string, uid: string): Promise<{ ok: true; uid: string; seatNumber: number; role: "speaker" }> {
+  return apiFetch(`/api/party-rooms/${encodeURIComponent(id)}/mic-requests/${encodeURIComponent(uid)}/approve`, {
+    method: "POST",
+    body: "{}"
+  });
+}
+
+export async function rejectPartyRoomMic(id: string, uid: string): Promise<{ ok: true; uid: string; status: "rejected" }> {
+  return apiFetch(`/api/party-rooms/${encodeURIComponent(id)}/mic-requests/${encodeURIComponent(uid)}/reject`, {
+    method: "POST",
+    body: "{}"
+  });
+}
+
+export async function setPartyRoomSeatLocked(id: string, seatNumber: number, locked: boolean): Promise<{ ok: true; seatNumber: number; status: "locked" | "empty" }> {
+  return apiFetch(`/api/party-rooms/${encodeURIComponent(id)}/seats/${seatNumber}/lock`, {
+    method: "POST",
+    body: JSON.stringify({ locked })
+  });
+}
+
+export async function setPartyRoomSeatMuted(id: string, seatNumber: number, muted: boolean): Promise<{ ok: true; seatNumber: number; micEnabled: boolean }> {
+  return apiFetch(`/api/party-rooms/${encodeURIComponent(id)}/seats/${seatNumber}/mute`, {
+    method: "POST",
+    body: JSON.stringify({ muted })
+  });
+}
+
+export async function kickPartyRoomMember(id: string, uid: string, options: { ban?: boolean; reason?: string } = {}): Promise<{ ok: true; uid: string; banned: boolean }> {
+  return apiFetch(`/api/party-rooms/${encodeURIComponent(id)}/members/${encodeURIComponent(uid)}/kick`, {
+    method: "POST",
+    body: JSON.stringify(options)
+  });
+}
+
+export async function appointPartyRoomModerator(id: string, uid: string): Promise<{ ok: true; uid: string; role: "moderator" }> {
+  return apiFetch(`/api/party-rooms/${encodeURIComponent(id)}/moderators`, {
+    method: "POST",
+    body: JSON.stringify({ uid })
+  });
+}
+
+export async function inviteToPartyRoom(id: string, uid: string): Promise<{ ok: true; uid: string }> {
+  return apiFetch(`/api/party-rooms/${encodeURIComponent(id)}/invites`, {
+    method: "POST",
+    body: JSON.stringify({ uid })
+  });
+}
+
+export async function closePartyRoom(id: string): Promise<{ ok: true; id: string; isLive: false }> {
+  return apiFetch(`/api/party-rooms/${encodeURIComponent(id)}/close`, { method: "POST", body: "{}" });
 }
 
 export async function joinMatch(preferences?: {

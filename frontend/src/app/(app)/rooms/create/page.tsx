@@ -1,0 +1,98 @@
+"use client";
+
+import { useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { ArrowLeft } from "lucide-react";
+import { useAppServices } from "@/components/layout/AppShell";
+import { PageTitle } from "@/components/ui/ChavodaUI";
+import { createPartyRoom, type CreatePartyRoomInput, type PartyRoomCategory, type PartyRoomType } from "@/lib/api";
+
+export default function CreatePartyRoomPage() {
+  const router = useRouter();
+  const { notify } = useAppServices();
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [category, setCategory] = useState<PartyRoomCategory>("ngobrol");
+  const [type, setType] = useState<PartyRoomType>("public");
+  const [password, setPassword] = useState("");
+  const [rules, setRules] = useState("");
+  const [welcomeMessage, setWelcomeMessage] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (type === "password" && !password.trim()) {
+      notify("Masukkan password room");
+      return;
+    }
+    setSubmitting(true);
+    const input: CreatePartyRoomInput = {
+      name: name.trim(),
+      description: description.trim(),
+      category,
+      type,
+      ...(type === "password" ? { password } : {}),
+      rules: rules.trim(),
+      welcomeMessage: welcomeMessage.trim()
+    };
+    try {
+      const room = await createPartyRoom(input);
+      notify("Party room dibuat");
+      router.replace(`/rooms/${encodeURIComponent(room.id)}`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Party room belum dapat dibuat");
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="party-create-page">
+      <Link href="/explore" className="back-link"><ArrowLeft size={17} /> Kembali ke Explore</Link>
+      <PageTitle eyebrow="BUAT RUANG BERSAMA" title="Buat Party Room" subtitle="Siapkan ruang ngobrol dengan 10 kursi mikrofon." />
+      <form className="party-create-form" onSubmit={(event) => void submit(event)}>
+        <label>
+          <span>Nama room</span>
+          <input required maxLength={60} value={name} onChange={(event) => setName(event.target.value)} />
+        </label>
+        <label>
+          <span>Deskripsi</span>
+          <textarea maxLength={500} rows={3} value={description} onChange={(event) => setDescription(event.target.value)} />
+        </label>
+        <label>
+          <span>Kategori</span>
+          <select value={category} onChange={(event) => setCategory(event.target.value as PartyRoomCategory)}>
+            <option value="musik">Musik</option>
+            <option value="game">Game</option>
+            <option value="ngobrol">Ngobrol</option>
+            <option value="edukasi">Edukasi</option>
+            <option value="lainnya">Lainnya</option>
+          </select>
+        </label>
+        <label>
+          <span>Tipe room</span>
+          <select value={type} onChange={(event) => setType(event.target.value as PartyRoomType)}>
+            <option value="public">Publik</option>
+            <option value="private">Privat (undangan)</option>
+            <option value="password">Dengan password</option>
+          </select>
+        </label>
+        {type === "password" && (
+          <label>
+            <span>Password room</span>
+            <input required minLength={1} maxLength={128} type="password" autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} />
+          </label>
+        )}
+        <label>
+          <span>Rules</span>
+          <textarea maxLength={1000} rows={3} value={rules} onChange={(event) => setRules(event.target.value)} />
+        </label>
+        <label>
+          <span>Pesan sambutan</span>
+          <textarea maxLength={500} rows={2} value={welcomeMessage} onChange={(event) => setWelcomeMessage(event.target.value)} />
+        </label>
+        <button className="primary-button" type="submit" disabled={submitting}>{submitting ? "Membuat..." : "Buat Room"}</button>
+      </form>
+    </div>
+  );
+}

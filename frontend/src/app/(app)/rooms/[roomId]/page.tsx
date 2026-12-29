@@ -3,11 +3,40 @@
 import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Mic2, Users } from "lucide-react";
-import { getRoom, getRoomToken, heartbeatRoom, joinRoom, leaveRoom, type VoiceRoom } from "@/lib/api";
+import { ApiError, getPartyRoom, getRoom, getRoomToken, heartbeatRoom, joinRoom, leaveRoom, type PartyRoomDetail, type VoiceRoom } from "@/lib/api";
 import { useAppServices } from "@/components/layout/AppShell";
 import VoiceRoomClient from "@/components/voice/VoiceRoomClient";
+import PartyRoomView from "@/components/party-rooms/PartyRoomView";
 
 export default function RoomPage() {
+  const params = useParams<{ roomId: string }>();
+  const [partyDetail, setPartyDetail] = useState<PartyRoomDetail | null>(null);
+  const [mode, setMode] = useState<"loading" | "party" | "voice" | "error">("loading");
+
+  useEffect(() => {
+    let active = true;
+    void getPartyRoom(params.roomId).then((detail) => {
+      if (!active) return;
+      setPartyDetail(detail);
+      setMode("party");
+    }).catch((error: unknown) => {
+      if (!active) return;
+      if (error instanceof ApiError && error.status === 404) {
+        setMode("voice");
+      } else {
+        setMode("error");
+      }
+    });
+    return () => { active = false; };
+  }, [params.roomId]);
+
+  if (mode === "loading") return <div className="transaction-state">Memuat room...</div>;
+  if (mode === "party" && partyDetail) return <PartyRoomView initialDetail={partyDetail} />;
+  if (mode === "voice") return <LegacyVoiceRoomPage />;
+  return <div className="empty-state"><strong>Room tidak dapat dimuat</strong><small>Periksa akses room atau coba lagi.</small></div>;
+}
+
+function LegacyVoiceRoomPage() {
   const params = useParams<{ roomId: string }>();
   const router = useRouter();
   const { notify } = useAppServices();

@@ -542,6 +542,56 @@ button, a, input, textarea, select { transition: border-color 150ms ease, backgr
 .room-detail-listeners { display: inline-flex; align-items: center; gap: 6px; margin: 14px 0; color: #806d91; font-size: 9px; }
 .room-detail .primary-button { width: 100%; }
 .room-leave-button { width: 100%; min-height: 42px; margin-top: 8px; border: 1px solid #efcdd8; border-radius: 12px; color: #b44c69; background: #fff7f9; font-size: 10px; font-weight: 800; }
+.party-room-section, .party-room-page, .party-create-page { display: grid; gap: 13px; }
+.party-room-section { margin: 8px 0 20px; }
+.party-room-intro, .party-room-muted { margin: 0; color: #91839f; font-size: 10px; }
+.party-create-link { display: inline-flex; align-items: center; gap: 5px; padding: 8px 11px; border-radius: 99px; color: white; background: #7a3dd2; font-size: 9px; font-weight: 800; text-decoration: none; }
+.party-room-list { display: grid; gap: 8px; }
+.party-room-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px; border: 1px solid #eee7f4; border-radius: 14px; background: white; }
+.party-room-card-info { display: grid; min-width: 0; gap: 4px; }
+.party-room-card-info strong { overflow: hidden; color: #49365c; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.party-room-card-info small, .party-room-card-info span { overflow: hidden; color: #998ba5; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.party-room-card > a { flex: 0 0 auto; padding: 8px 12px; border-radius: 9px; color: #fff; background: #7a3dd2; font-size: 9px; font-weight: 800; text-decoration: none; }
+.party-create-page > .back-link { justify-self: start; text-decoration: none; }
+.party-create-form { display: grid; gap: 12px; padding: 15px; border: 1px solid #eee7f4; border-radius: 16px; background: #fff; }
+.party-create-form label, .party-room-join label, .party-room-admin-tools label { display: grid; gap: 5px; color: #635272; font-size: 10px; font-weight: 700; }
+.party-create-form input, .party-create-form select, .party-create-form textarea, .party-room-join input, .party-room-admin-tools input { width: 100%; min-height: 40px; padding: 9px 10px; border: 1px solid #eee7f4; border-radius: 10px; color: #443253; background: #fff; font: inherit; font-size: 10px; }
+.party-create-form textarea { resize: vertical; }
+.party-create-form .primary-button, .party-room-join .primary-button { min-height: 42px; padding: 0 16px; }
+.party-room-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 15px; border: 1px solid #eee7f4; border-radius: 16px; background: linear-gradient(120deg,#f8f1ff,#fff8fc); }
+.party-room-header h1 { margin: 5px 0; color: #49365c; font-size: 20px; }
+.party-room-header p { margin: 0; color: #806d91; font-size: 10px; }
+.party-room-live { flex: 0 0 auto; padding: 5px 8px; border-radius: 99px; color: #fff; background: #d95b7a; font-size: 8px; font-weight: 800; }
+.party-room-welcome, .party-room-announcement, .party-room-notice, .party-room-sync-error { margin: 0; padding: 10px 12px; border-radius: 11px; color: #69547c; background: #f8f3fc; font-size: 10px; }
+.party-room-announcement { border: 1px solid #f2dba8; background: #fff9e9; }
+.party-room-sync-error { color: #a3405f; background: #fff4f7; }
+.party-room-rules { padding: 10px 12px; border: 1px solid #eee7f4; border-radius: 11px; color: #69547c; font-size: 10px; }
+.party-room-rules p { white-space: pre-wrap; }
+.party-room-join, .party-room-admin-tools, .party-room-chat { display: grid; gap: 10px; padding: 13px; border: 1px solid #eee7f4; border-radius: 14px; background: #fff; }
+.party-room-join p, .party-room-chat p { margin: 0; color: #806d91; font-size: 10px; }
+.party-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 9px; color: #806d91; font-size: 10px; }
+.party-section-heading h2, .party-room-admin-tools h2, .party-room-chat h2 { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: #49365c; font-size: 12px; }
+.party-seat-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; }
+.party-seat { display: grid; justify-items: center; align-content: start; gap: 5px; min-height: 104px; padding: 9px 4px; border: 1px solid #eee7f4; border-radius: 13px; color: #8f6bb2; background: #fff; text-align: center; }
+.party-seat-occupied { border-color: #d9c2f2; color: #753bb7; background: #faf6ff; }
+.party-seat-locked { color: #a99fb1; background: #f5f3f7; }
+.party-seat-number { justify-self: start; padding: 2px 5px; border-radius: 99px; color: #806d91; background: #f3edf8; font-size: 8px; }
+.party-seat strong { overflow: hidden; max-width: 100%; color: #49365c; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
+.party-seat small { color: #998ba5; font-size: 7px; }
+.party-seat button, .party-member-row button, .party-room-admin-tools button { padding: 5px 7px; border: 1px solid #e9dff1; border-radius: 8px; color: #72518e; background: white; font-size: 8px; font-weight: 700; }
+.party-room-listeners, .party-mic-request, .party-mic-requests { display: grid; gap: 8px; }
+.party-member-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid #f0ebf4; border-radius: 10px; color: #594773; background: #fff; font-size: 9px; }
+.party-member-row > span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.party-member-row small { color: #998ba5; }
+.party-mic-request .primary-button { min-height: 42px; }
+.party-room-admin-tools form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
+.party-room-admin-tools form label { min-width: 0; }
+.party-room-admin-tools .party-close-room { justify-self: start; border-color: #efcdd8; color: #b44c69; background: #fff7f9; }
+.party-room-chat { min-height: 92px; align-content: start; background: #fbf9fd; }
+
+@media (max-width: 380px) {
+  .party-seat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 
 .voice-room-overlay {
   position: fixed;
