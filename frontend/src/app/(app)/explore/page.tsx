@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import { Plus, Search, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAppServices } from "@/components/layout/AppShell";
 import { PageTitle } from "@/components/ui/ChavodaUI";
-import { createChatThread, createRoom, discoverUsers, getVoiceCategories, joinRoom, listPartyRooms, listRooms, sendFriendRequest, type DiscoverUser, type PartyRoom, type VoiceCategory, type VoiceRoom } from "@/lib/api";
+import { createChatThread, discoverUsers, getVoiceCategories, joinRoom, listPartyRooms, listRooms, sendFriendRequest, type DiscoverUser, type PartyRoom, type VoiceCategory, type VoiceRoom } from "@/lib/api";
 
 
 export default function ExplorePage() {
@@ -19,10 +19,6 @@ export default function ExplorePage() {
 	const [category, setCategory] = useState<VoiceCategory | undefined>();
 	const [search, setSearch] = useState("");
 	const [loading, setLoading] = useState(true);
-	const [modalOpen, setModalOpen] = useState(false);
-	const [name, setName] = useState("");
-	const [topic, setTopic] = useState("");
-	const [roomCategory, setRoomCategory] = useState<VoiceCategory>("ngobrol");
 	const [categories, setCategories] = useState<VoiceCategory[]>([]);
 	const [discoverGender, setDiscoverGender] = useState<"male" | "female" | "any">("any");
 	const [discoverMinAge, setDiscoverMinAge] = useState("");
@@ -31,27 +27,6 @@ export default function ExplorePage() {
 	const [discoverCursor, setDiscoverCursor] = useState<string | null>(null);
 	const [discoverLoading, setDiscoverLoading] = useState(false);
 	const [discoverError, setDiscoverError] = useState<string | null>(null);
-	const modalNameRef = useRef<HTMLInputElement>(null);
-	const modalRef = useRef<HTMLFormElement>(null);
-
-	useEffect(() => {
-		if (!modalOpen) return;
-		modalNameRef.current?.focus();
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === "Escape") setModalOpen(false);
-			if (event.key === "Tab" && modalRef.current) {
-				const focusable = modalRef.current.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled]), select:not([disabled])");
-				if (focusable.length === 0) return;
-				const first = focusable[0];
-				const last = focusable[focusable.length - 1];
-				if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-				else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-			}
-		};
-		document.addEventListener("keydown", onKeyDown);
-		return () => document.removeEventListener("keydown", onKeyDown);
-	}, [modalOpen]);
-
 	async function refreshRooms(nextCategory = category) {
 		setLoading(true);
 		try { setRooms(await listRooms(nextCategory)); } catch { setRooms([]); } finally { setLoading(false); }
@@ -84,16 +59,6 @@ export default function ExplorePage() {
 		} finally {
 			setPartyRoomsLoading(false);
 		}
-	}
-
-	async function submitRoom(event: FormEvent<HTMLFormElement>) {
-		event.preventDefault();
-		try {
-			const room = await createRoom({ name: name.trim(), topic: topic.trim(), category: roomCategory });
-			notify("Voice room dibuat");
-			setModalOpen(false);
-			router.push(`/rooms/${room.id}`);
-		} catch (error) { notify(error instanceof Error ? error.message : "Room belum dapat dibuat"); }
 	}
 
 	async function handleJoin(room: VoiceRoom) {
@@ -179,13 +144,13 @@ export default function ExplorePage() {
 			</section>
 			<label className="search-box"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari room atau topik" /></label>
 			<div className="filter-row"><button className={category === undefined ? "filter-active" : ""} onClick={() => { setCategory(undefined); void refreshRooms(undefined); }}>Semua</button>{categories.map((item) => <button key={item} className={category === item ? "filter-active" : ""} onClick={() => { setCategory(item); void refreshRooms(item); }}>{item}</button>)}</div>
-			<button className="create-room-card" onClick={() => setModalOpen(true)}>
+			<button className="create-room-card" onClick={() => router.push("/rooms/create")}>
 				<span className="create-icon">
 					<Plus size={21} />
 				</span>
 				<span>
-					<strong>Buat Voice Room</strong>
-					<small>Undang teman untuk ngobrol</small>
+					<strong>Buat Party Room</strong>
+					<small>10 kursi mikrofon, chat, dan daftar peserta</small>
 				</span>
 				<span aria-hidden="true">›</span>
 			</button>
@@ -216,7 +181,6 @@ export default function ExplorePage() {
 				</div>}
 				{discoverCursor && <button className="room-leave-button" type="button" disabled={discoverLoading} onClick={() => void applyDiscovery(discoverCursor)}>Muat lainnya</button>}
 			</section>
-			{modalOpen && <div className="room-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setModalOpen(false); }}><form ref={modalRef} role="dialog" aria-modal="true" aria-labelledby="create-room-title" className="room-modal" onSubmit={submitRoom}><strong id="create-room-title">Buat Voice Room</strong><label><span>Nama room</span><input ref={modalNameRef} required maxLength={60} value={name} onChange={(event) => setName(event.target.value)} /></label><label><span>Topik</span><input required maxLength={120} value={topic} onChange={(event) => setTopic(event.target.value)} /></label><label><span>Kategori</span><select value={roomCategory} onChange={(event) => setRoomCategory(event.target.value as VoiceCategory)}><option value="musik">Musik</option><option value="game">Game</option><option value="ngobrol">Ngobrol</option><option value="edukasi">Edukasi</option><option value="lainnya">Lainnya</option></select></label><button type="submit" className="primary-button">Buat Room</button><button type="button" className="room-modal-close" onClick={() => setModalOpen(false)} aria-label="Tutup formulir buat room">×</button></form></div>}
 		</>
 	);
 }
