@@ -5,10 +5,8 @@ import { useRouter } from "next/navigation";
 import {
   approveWithdrawal,
   changeAdminUserRole,
-  getAdminAuditLogs,
   getAdminAuditLogsPage,
   getAdminMetrics,
-  getAdminUsers,
   getAdminUsersPage,
   getAdminEvents,
   getMyProfile,
@@ -82,7 +80,7 @@ export default function AdminPage() {
         }
         setCurrentUid(profile.user.uid ?? "");
         setAuthorized(true);
-        await refreshTab("withdrawals");
+        setWithdrawals(await listAllWithdrawals("pending"));
       })
       .catch(() => {
         if (active) router.replace("/dashboard");

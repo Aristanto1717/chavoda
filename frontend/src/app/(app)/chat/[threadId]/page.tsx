@@ -38,11 +38,7 @@ export default function ChatThreadPage() {
   }, [params.threadId]);
 
   useEffect(() => {
-    if (!db || !user) {
-      setLoading(false);
-      setError("Sesi pengguna belum siap.");
-      return;
-    }
+    if (!db || !user) return;
 
     let timer: ReturnType<typeof setInterval> | null = null;
     let unsubscribeListener: (() => void) | null = null;
@@ -125,6 +121,17 @@ export default function ChatThreadPage() {
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [params.threadId, refreshMessages, user]);
+
+  if (!db || !user) {
+    return (
+      <div className="chat-thread-page">
+        <ErrorState
+          message="Sesi pengguna belum siap."
+          onRetry={() => void refreshMessages()}
+        />
+      </div>
+    );
+  }
 
   async function handleSend(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
