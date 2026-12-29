@@ -1,0 +1,104 @@
+import { Armchair, Crown, LockKeyhole, Mic, MicOff, Plus, Unlock, UserRoundX } from "lucide-react";
+import type { PartyRoomMember, PartyRoomSeat } from "@/lib/api";
+
+interface MicrophoneSeatProps {
+  seat: PartyRoomSeat;
+  hostId: string;
+  members: PartyRoomMember[];
+  currentUid?: string;
+  actorRole?: PartyRoomMember["role"];
+  canModerate: boolean;
+  canRequestMic: boolean;
+  requestPending: boolean;
+  busy: boolean;
+  onRequestMic: () => void;
+  onMute: (seatNumber: number, muted: boolean) => void;
+  onKick: (uid: string) => void;
+  onLock: (seatNumber: number, locked: boolean) => void;
+}
+
+export default function MicrophoneSeat({
+  seat,
+  hostId,
+  members,
+  currentUid,
+  actorRole,
+  canModerate,
+  canRequestMic,
+  requestPending,
+  busy,
+  onRequestMic,
+  onMute,
+  onKick,
+  onLock
+}: MicrophoneSeatProps) {
+  const member = seat.userId ? members.find((item) => item.uid === seat.userId) : undefined;
+  const isHost = seat.seatNumber === 1;
+  const isOccupied = seat.status === "occupied";
+  const canKick = Boolean(
+    canModerate
+    && seat.userId
+    && seat.userId !== hostId
+    && seat.userId !== currentUid
+    && (actorRole !== "moderator" || member?.role !== "moderator")
+  );
+  const label = isHost ? "Host" : isOccupied ? "Speaker" : seat.status === "locked" ? "Terkunci" : "Kosong";
+  const name = isOccupied
+    ? seat.userName || member?.userName || seat.userId || "Speaker"
+    : seat.status === "locked" ? "Terkunci" : "Kosong";
+
+  return (
+    <article
+      className={`microphone-seat microphone-seat-${seat.status}`}
+      aria-label={`Kursi ${seat.seatNumber}: ${name}`}
+    >
+      <span className="microphone-seat-number">{seat.seatNumber}</span>
+      <div className="microphone-seat-avatar">
+        {seat.status === "locked" ? <LockKeyhole size={19} /> :
+          isOccupied ? (seat.micEnabled ? <Mic size={19} /> : <MicOff size={19} />) :
+            <Armchair size={24} />}
+      </div>
+      <strong title={name}>{name}</strong>
+      <span className="microphone-seat-role">
+        {isHost && <Crown size={11} />}
+        {label}
+      </span>
+      {isOccupied && canModerate && (
+        <div className="microphone-seat-actions">
+          <button
+            type="button"
+            disabled={busy}
+            aria-label={`${seat.micEnabled ? "Mute" : "Unmute"} kursi ${seat.seatNumber}`}
+            onClick={() => onMute(seat.seatNumber, seat.micEnabled)}
+          >{seat.micEnabled ? <MicOff size={13} /> : <Mic size={13} />}</button>
+          {canKick && seat.userId && (
+            <button type="button" disabled={busy} aria-label={`Keluarkan ${name}`} onClick={() => onKick(seat.userId!)}>
+              <UserRoundX size={13} />
+            </button>
+          )}
+        </div>
+      )}
+      {!isOccupied && canModerate && !isHost && (
+        <button
+          type="button"
+          className="microphone-seat-lock"
+          disabled={busy}
+          aria-label={`${seat.status === "locked" ? "Buka" : "Kunci"} kursi ${seat.seatNumber}`}
+          onClick={() => onLock(seat.seatNumber, seat.status !== "locked")}
+        >{seat.status === "locked" ? <Unlock size={13} /> : <LockKeyhole size={13} />}</button>
+      )}
+      {!isOccupied && seat.status === "empty" && (
+        <button
+          type="button"
+          className="microphone-seat-request"
+          disabled={busy || !canRequestMic || requestPending}
+          aria-label={requestPending ? "Permintaan mic sedang antre" : `Minta kursi ${seat.seatNumber}`}
+          title={canRequestMic ? "Minta mic" : "Hanya listener dapat meminta mic"}
+          onClick={onRequestMic}
+        >
+          {requestPending ? <span className="microphone-seat-waiting">…</span> : <Plus size={16} />}
+        </button>
+      )}
+    </article>
+  );
+}

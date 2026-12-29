@@ -1,0 +1,53 @@
+"use client";
+
+import { Ellipsis, Headphones, UserPlus, Users, X } from "lucide-react";
+import type { PartyRoom } from "@/lib/api";
+
+interface RoomHeaderProps {
+  room: PartyRoom;
+  listenerCount: number;
+  canInvite: boolean;
+  onInvite: () => void;
+  onToggleMore: () => void;
+  onExit: () => void;
+}
+
+export default function RoomHeader({
+  room,
+  listenerCount,
+  canInvite,
+  onInvite,
+  onToggleMore,
+  onExit
+}: RoomHeaderProps) {
+  return (
+    <header className="room-ui-header">
+      <div className="room-ui-avatar" aria-hidden="true"><Headphones size={28} /></div>
+      <div className="room-ui-heading">
+        <h1>{room.name}</h1>
+        <span className="room-ui-room-id">ID Room: {room.id.slice(0, 8)}</span>
+        <div className="room-ui-badges">
+          <span className="room-ui-badge">{room.category}</span>
+          <span className="room-ui-badge room-ui-badge-public">{room.type}</span>
+          <span className={`room-ui-badge ${room.isLive ? "room-ui-badge-live" : ""}`}>
+            {room.isLive ? "LIVE" : "DITUTUP"}
+          </span>
+          <span className="room-ui-listener-total"><Users size={14} /> {listenerCount}</span>
+        </div>
+      </div>
+      <div className="room-ui-header-actions">
+        {canInvite && (
+          <button type="button" className="room-ui-invite" onClick={onInvite}>
+            <UserPlus size={16} /> Undang
+          </button>
+        )}
+        <button type="button" className="room-ui-icon-button" aria-label="Lainnya" onClick={onToggleMore}>
+          <Ellipsis size={20} />
+        </button>
+        <button type="button" className="room-ui-icon-button" aria-label="Keluar room" onClick={onExit}>
+          <X size={20} />
+        </button>
+      </div>
+    </header>
+  );
+}

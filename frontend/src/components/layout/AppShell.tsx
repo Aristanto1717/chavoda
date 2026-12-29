@@ -2,6 +2,7 @@
 
 import { Bell, ChevronRight, Mic2 } from "lucide-react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import BottomNav from "./BottomNav";
 import { useAuth } from "@/context/AuthContext";
@@ -29,6 +30,8 @@ function formatCredit(value: number | undefined): string {
 }
 
 export default function AppShell({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const isPartyRoomPage = pathname.startsWith("/rooms/") && pathname !== "/rooms/create";
   const { user } = useAuth();
   const [walletResult, setWalletResult] = useState<{ uid: string; wallet: ApiWallet | null } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -101,9 +104,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
       unreadNotifications,
       refreshUnreadNotifications,
     }}>
-      <main className="chavoda-app">
-        <div className="app-shell">
-          <header className="app-header">
+      <main className={`chavoda-app${isPartyRoomPage ? " chavoda-app-room" : ""}`}>
+        <div className={`app-shell${isPartyRoomPage ? " app-shell-room" : ""}`}>
+          {!isPartyRoomPage && <header className="app-header">
             <Link href="/dashboard" className="brand-lockup" aria-label="Chavoda Beranda">
               <span className="brand-mark"><Mic2 size={20} strokeWidth={2.5} /></span>
               <span><strong>CHAVODA</strong><small>Chat Voice Dating</small></span>
@@ -118,9 +121,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
                 <ChevronRight size={15} />
               </Link>
             </div>
-          </header>
-          <section className="screen-content">{children}</section>
-          <BottomNav />
+          </header>}
+          <section className={`screen-content${isPartyRoomPage ? " screen-content-room" : ""}`}>{children}</section>
+          {!isPartyRoomPage && <BottomNav />}
         </div>
         {toast && (
           <div className="app-toast" role="status" aria-live="polite">

@@ -158,7 +158,16 @@ export interface PartyRoomSeat {
 export interface PartyRoomMember {
   uid: string;
   role: PartyRoomRole;
+  userName?: string;
   joinedAt?: unknown;
+}
+
+export interface PartyRoomMessage {
+  id: string;
+  uid: string;
+  userName: string;
+  text: string;
+  createdAt?: unknown;
 }
 
 export interface PartyMicRequest {
@@ -691,6 +700,22 @@ export async function createPartyRoom(input: CreatePartyRoomInput): Promise<Part
 
 export async function getPartyRoom(id: string): Promise<PartyRoomDetail> {
   return apiFetch<PartyRoomDetail>(`/api/party-rooms/${encodeURIComponent(id)}`, { method: "GET" });
+}
+
+export async function getPartyRoomMessages(id: string): Promise<PartyRoomMessage[]> {
+  const response = await apiFetch<{ messages: PartyRoomMessage[] }>(
+    `/api/party-rooms/${encodeURIComponent(id)}/messages`,
+    { method: "GET" }
+  );
+  return response.messages;
+}
+
+export async function sendPartyRoomMessage(id: string, text: string): Promise<PartyRoomMessage> {
+  const response = await apiFetch<{ message: PartyRoomMessage }>(
+    `/api/party-rooms/${encodeURIComponent(id)}/messages`,
+    { method: "POST", body: JSON.stringify({ text }) }
+  );
+  return response.message;
 }
 
 export async function joinPartyRoom(id: string, password?: string): Promise<{ room: PartyRoom; alreadyJoined: boolean }> {

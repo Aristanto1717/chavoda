@@ -181,7 +181,7 @@ describe("party rooms", () => {
     expect(detail.body.seats[0]).toMatchObject({ seatNumber: 1, userId: "host", status: "occupied" });
     expect(detail.body.seats.slice(1).every((seat: { status: string }) => seat.status === "empty")).toBe(true);
     expect(detail.body.members).toHaveLength(1);
-    expect(detail.body.members[0]).toMatchObject({ uid: "host", role: "host" });
+    expect(detail.body.members[0]).toMatchObject({ uid: "host", userName: "Chavoda User", role: "host" });
   });
 
   it("rejects a second live room for the same host and returns the active room ID", async () => {
@@ -262,6 +262,53 @@ describe("party rooms", () => {
     const detail = await request(app).get(`/api/party-rooms/${created.body.id}`).set(asUser("host"));
     expect(detail.body.seats[1]).toMatchObject({ userId: "speaker", status: "occupied" });
     expect(detail.body.members.find((member: { uid: string }) => member.uid === "speaker").role).toBe("speaker");
+    expect(detail.body.room.listenerCount).toBe(0);
+  });
+
+  it("counts listeners separately from speakers when members leave", async () => {
+    const created = await createRoom();
+    await join(created.body.id, "speaker");
+    await join(created.body.id, "listener");
+    await requestMic(created.body.id, "speaker");
+    await approve(created.body.id, "speaker");
+
+    const afterApproval = await request(app).get(`/api/party-rooms/${created.body.id}`).set(asUser("host"));
+    expect(afterApproval.body.room.listenerCount).toBe(1);
+
+    await request(app).post(`/api/party-rooms/${created.body.id}/leave`).set(asUser("speaker")).send();
+    const afterSpeakerLeaves = await request(app).get(`/api/party-rooms/${created.body.id}`).set(asUser("host"));
+    expect(afterSpeakerLeaves.body.room.listenerCount).toBe(1);
+
+    await request(app).post(`/api/party-rooms/${created.body.id}/leave`).set(asUser("listener")).send();
+    const afterListenerLeaves = await request(app).get(`/api/party-rooms/${created.body.id}`).set(asUser("host"));
+    expect(afterListenerLeaves.body.room.listenerCount).toBe(0);
+  });
+
+  it("stores and returns room chat only for room members", async () => {
+    const created = await createRoom();
+    const nonMemberRead = await request(app)
+      .get(`/api/party-rooms/${created.body.id}/messages`)
+      .set(asUser("outsider"));
+    expect(nonMemberRead.status).toBe(403);
+
+    await join(created.body.id, "listener");
+    const sent = await request(app)
+      .post(`/api/party-rooms/${created.body.id}/messages`)
+      .set(asUser("listener"))
+      .send({ text: "Halo room" });
+    expect(sent.status).toBe(201);
+    expect(sent.body.message).toMatchObject({ uid: "listener", text: "Halo room" });
+
+    const history = await request(app)
+      .get(`/api/party-rooms/${created.body.id}/messages`)
+      .set(asUser("listener"));
+    expect(history.status).toBe(200);
+    expect(history.body.messages).toHaveLength(1);
+    expect(history.body.messages[0]).toMatchObject({ uid: "listener", text: "Halo room" });
+    expect((await request(app)
+      .post(`/api/party-rooms/${created.body.id}/messages`)
+      .set(asUser("outsider"))
+      .send({ text: "Tidak boleh" })).status).toBe(403);
   });
 
   it("queues mic requests when all ten speaker seats are occupied and refuses approval", async () => {

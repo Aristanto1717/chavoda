@@ -163,6 +163,7 @@ export async function createRoom(input: CreateRoomInput): Promise<{ roomId: stri
       transaction.set(reference, room);
       transaction.set(memberRef(reference.id, data.hostId), {
         uid: data.hostId,
+        userName: data.hostName,
         role: "host",
         joinedAt: now
       });
@@ -281,6 +282,7 @@ export async function joinRoom(input: {
       listenerCount += 1;
       transaction.set(membership, {
         uid: input.uid,
+        userName: name.data,
         role: "listener",
         joinedAt: FieldValue.serverTimestamp()
       });
@@ -311,7 +313,9 @@ export async function leaveRoom(input: { roomId: string; uid: string }): Promise
     const room = roomSnapshot.data() as FirebaseFirestore.DocumentData;
     let listenerCount = typeof room.listenerCount === "number" ? room.listenerCount : 0;
     if (memberSnapshot.exists) {
-      listenerCount = Math.max(0, listenerCount - 1);
+      const wasInAudience = memberSnapshot.data()?.role !== "host"
+        && !seatSnapshots.some((seat) => seat.exists && seat.data()?.userId === input.uid);
+      if (wasInAudience) listenerCount = Math.max(0, listenerCount - 1);
       transaction.delete(membership);
       for (let index = 0; index < seatSnapshots.length; index += 1) {
         if (seatSnapshots[index].exists && seatSnapshots[index].data()?.userId === input.uid) {

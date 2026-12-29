@@ -1,7 +1,8 @@
-import { Router, type Response } from "express";
+import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { db, FieldValue } from "../lib/firebaseAdmin.js";
 import { requireAuth, type AuthedRequest } from "../middleware/auth.js";
+import { createRateLimiter } from "../middleware/rateLimit.js";
 import {
   closeRoom,
   createRoom,
@@ -16,6 +17,10 @@ const router = Router();
 const SEAT_COUNT = 10;
 const roomTypes = ["public", "private", "password"] as const;
 const roomCategories = ["musik", "game", "ngobrol", "edukasi", "lainnya"] as const;
+const roomMessageLimit = createRateLimiter(30, 60_000, (req) => {
+  const uid = (req as Request & { user?: { uid?: string } }).user?.uid;
+  return uid ? `uid:${uid}` : `ip:${req.ip || req.socket.remoteAddress || "unknown-ip"}`;
+});
 
 class RouteError extends Error {
   constructor(message: string, readonly status: number) {
@@ -170,6 +175,73 @@ router.get("/:id", requireAuth, async (req, res: Response) => {
   }
 });
 
+router.get("/:id/messages", requireAuth, async (req, res: Response) => {
+  try {
+    const id = routeId(req, "id");
+    const uid = uidOf(req as AuthedRequest);
+    const [roomSnapshot, memberSnapshot] = await Promise.all([
+      roomRef(id).get(),
+      memberRef(id, uid).get()
+    ]);
+    if (!roomSnapshot.exists) throw new RouteError("Party room not found.", 404);
+    if (!memberSnapshot.exists) throw new RouteError("Join the room to read its chat.", 403);
+
+    const snapshot = await roomRef(id).collection("messages")
+      .orderBy("createdAt", "desc")
+      .limit(50)
+      .get();
+    const messages = snapshot.docs.map((document) => {
+      const data = document.data();
+      const timestamp = data.createdAt;
+      const createdAt = timestamp && typeof timestamp === "object" && "toDate" in timestamp
+        && typeof (timestamp as { toDate?: unknown }).toDate === "function"
+        ? (timestamp as FirebaseFirestore.Timestamp).toDate().toISOString()
+        : timestamp ?? null;
+      return { id: document.id, ...data, createdAt };
+    }).reverse();
+    res.json({ messages });
+  } catch (error) {
+    readError(error, "Unable to retrieve party room chat.", res);
+  }
+});
+
+router.post("/:id/messages", requireAuth, roomMessageLimit, async (req, res: Response) => {
+  const parsed = z.object({ text: z.string().trim().min(1).max(500) }).strict().safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid party room message." });
+    return;
+  }
+  try {
+    const id = routeId(req, "id");
+    const uid = uidOf(req as AuthedRequest);
+    const displayName = await userName(uid);
+    const room = roomRef(id);
+    const member = memberRef(id, uid);
+    const messageRef = room.collection("messages").doc();
+    const createdAt = new Date().toISOString();
+    await db.runTransaction(async (transaction) => {
+      const [roomSnapshot, memberSnapshot] = await Promise.all([
+        transaction.get(room),
+        transaction.get(member)
+      ]);
+      if (!roomSnapshot.exists) throw new RouteError("Party room not found.", 404);
+      assertOpenRoom(roomSnapshot.data() as FirebaseFirestore.DocumentData);
+      if (!memberSnapshot.exists) throw new RouteError("Join the room to send a message.", 403);
+      transaction.set(messageRef, {
+        uid,
+        userName: displayName,
+        text: parsed.data.text,
+        createdAt: FieldValue.serverTimestamp()
+      });
+    });
+    res.status(201).json({
+      message: { id: messageRef.id, uid, userName: displayName, text: parsed.data.text, createdAt }
+    });
+  } catch (error) {
+    readError(error, "Unable to send party room message.", res);
+  }
+});
+
 router.post("/:id/join", requireAuth, async (req, res: Response) => {
   const parsed = joinSchema.safeParse(req.body ?? {});
   if (!parsed.success) {
@@ -283,6 +355,11 @@ router.post("/:id/mic-requests/:uid/approve", requireAuth, async (req, res: Resp
       });
       transaction.update(memberRef(id, targetUid), { role: "speaker" });
       transaction.update(requestRef(id, targetUid), { status: "approved" });
+      const room = roomSnapshot.data() as FirebaseFirestore.DocumentData;
+      transaction.update(roomRef(id), {
+        listenerCount: Math.max(0, (typeof room.listenerCount === "number" ? room.listenerCount : 0) - 1),
+        updatedAt: FieldValue.serverTimestamp()
+      });
       return { uid: targetUid, seatNumber, role: "speaker" };
     });
     res.json({ ok: true, ...result });
@@ -402,7 +479,11 @@ router.post("/:id/members/:uid/kick", requireAuth, async (req, res: Response) =>
       if (actorUid === targetUid) throw new RouteError("You cannot kick yourself.", 409);
       if (!targetSnapshot.exists) throw new RouteError("Room member not found.", 404);
       const room = roomSnapshot.data() as FirebaseFirestore.DocumentData;
-      const listenerCount = Math.max(0, (typeof room.listenerCount === "number" ? room.listenerCount : 0) - 1);
+      const wasSeated = seatSnapshots.some((seat) => seat.exists && seat.data()?.userId === targetUid);
+      const isListener = targetUid !== room.hostId && !wasSeated;
+      const listenerCount = isListener
+        ? Math.max(0, (typeof room.listenerCount === "number" ? room.listenerCount : 0) - 1)
+        : (typeof room.listenerCount === "number" ? room.listenerCount : 0);
       transaction.delete(memberRef(id, targetUid));
       transaction.update(roomRef(id), { listenerCount, updatedAt: FieldValue.serverTimestamp() });
       for (let index = 0; index < seatSnapshots.length; index += 1) {

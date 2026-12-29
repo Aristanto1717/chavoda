@@ -7,6 +7,7 @@ Party Rooms are backend-managed rooms with ten microphone seats. The API uses Fi
 - `rooms/{roomId}`: `id`, `name`, `description`, `category`, `type` (`public`, `private`, `password`), optional server-only `passwordHash`, `hostId`, `hostName`, fixed `seatCount: 10`, `listenerCount`, `isLive`, `rules`, `welcomeMessage`, `announcement`, timestamps.
 - `rooms/{roomId}/seats/{seatNumber}`: seat number 1–10, optional occupant `userId`/`userName`, `status` (`empty`, `occupied`, `locked`), `micEnabled`, and optional `joinedAt`. The host starts in occupied seat 1.
 - `rooms/{roomId}/members/{uid}`: Firebase UID, role (`host`, `moderator`, `speaker`, `listener`), join timestamp.
+- `rooms/{roomId}/messages/{messageId}`: server-created message with sender Firebase UID, display name, text (up to 500 characters), and creation timestamp.
 - `rooms/{roomId}/micRequests/{uid}`: Firebase UID, display name, status (`pending`, `approved`, `rejected`), request timestamp.
 - `rooms/{roomId}/invites/{uid}`: target Firebase UID, inviter UID, creation timestamp.
 - `rooms/{roomId}/bans/{uid}`: banned Firebase UID, banning moderator UID, reason, creation timestamp.
@@ -34,14 +35,18 @@ All endpoints require `Authorization: Bearer <Firebase ID token>`.
 | `POST` | `/api/party-rooms/:id/moderators` | Host appoints `{ "uid": "<member Firebase UID>" }`. |
 | `POST` | `/api/party-rooms/:id/invites` | Host/moderator invites `{ "uid": "<Firebase UID>" }`. |
 | `POST` | `/api/party-rooms/:id/close` | Host closes the room. |
+| `GET` | `/api/party-rooms/:id/messages` | Read recent messages; members only. |
+| `POST` | `/api/party-rooms/:id/messages` | Send `{ "text": "..." }`; members only, rate limited. |
 
 Room creation accepts `name`, optional `description`, `category` (`musik`, `game`, `ngobrol`, `edukasi`, `lainnya`), optional `type`, password only for password rooms, `rules`, `welcomeMessage`, and `announcement`.
 
 ## Web room UI
 
-The `/rooms/[roomId]` page displays ten seat positions (seat 1 for the host and seats 2–10 for other speakers), listeners, and an empty-list state. Missing seat records are rendered as empty positions so the grid remains ten seats. Listeners can request a microphone; hosts/moderators can approve or reject requests, mute speakers, kick members, and lock/unlock empty seats. Room details are refreshed every three seconds while the tab is visible. Initial loading, load failure, and refresh failure are surfaced in the UI.
+The `/rooms/[roomId]` page uses a dark-purple layout with the room header and announcement, a responsive five-column by two-row microphone grid, a separate participant list, room chat, and bottom controls. Seat 1 is reserved for the host; seats 2–10 are for speakers. Missing seat records render as empty positions so the grid always contains exactly ten seats, and listeners never appear in microphone seats. The participant list separates host, speakers, and listeners and shows a dynamic listener count.
 
-Chat is currently a placeholder, and seat mute state does not activate audio while LiveKit is disabled. These controls manage room metadata only; they do not grant a client permission to publish audio.
+Listeners can request a microphone; hosts/moderators can approve or reject requests, mute speakers, kick members, and lock/unlock empty seats. Room details and chat refresh every three seconds while the tab is visible. Chat reads and writes are restricted to room members; messages are limited to 500 characters and sending is rate limited. Initial loading, load failure, and refresh failure are surfaced in the UI.
+
+Mic and mute controls are visible but disabled while LiveKit is disabled. Seat mute state manages room metadata only; it does not activate audio or grant a client permission to publish audio. Raise Hand submits the existing mic request flow, Gifts links to the gift page, More contains room rules and moderation/host actions, and Leave Room uses the room membership lifecycle.
 
 ## Business rules
 
