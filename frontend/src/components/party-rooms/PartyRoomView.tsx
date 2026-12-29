@@ -15,6 +15,7 @@ import {
   requestPartyRoomMic,
   approvePartyRoomMic,
   rejectPartyRoomMic,
+  setPartyRoomSelfMic,
   setPartyRoomSeatLocked,
   setPartyRoomSeatMuted,
   type PartyRoomDetail,
@@ -38,9 +39,15 @@ export default function PartyRoomView({ initialDetail }: { initialDetail: PartyR
   const [busy, setBusy] = useState(false);
   const [syncError, setSyncError] = useState("");
   const [moreOpen, setMoreOpen] = useState(false);
+  const [muteOpen, setMuteOpen] = useState(false);
+  const [selectedProfile, setSelectedProfile] = useState<{ uid: string; name: string; role: string; seatNumber: number } | null>(null);
   const currentUid = user?.uid;
   const currentMember = detail.members.find((member) => member.uid === currentUid);
   const canModerate = currentMember?.role === "host" || currentMember?.role === "moderator";
+  const currentSeat = detail.seats.find((seat) => seat.status === "occupied" && seat.userId === currentUid);
+  const canUseMic = Boolean(currentSeat && (
+    currentMember?.role === "host" || currentMember?.role === "moderator" || currentMember?.role === "speaker"
+  ));
   const micRequest = detail.micRequests.find((item) => item.uid === currentUid);
   const seats = Array.from({ length: 10 }, (_, index): PartyRoomSeat =>
     detail.seats.find((seat) => seat.seatNumber === index + 1) ?? {
@@ -105,11 +112,6 @@ export default function PartyRoomView({ initialDetail }: { initialDetail: PartyR
       router.replace("/explore");
       return;
     }
-    if (currentMember.role === "host" && detail.room.isLive) {
-      if (!window.confirm("Keluar akan menutup room untuk semua peserta. Lanjutkan?")) return;
-      await handleClose();
-      return;
-    }
     setBusy(true);
     try {
       await leavePartyRoom(detail.room.id);
@@ -144,6 +146,15 @@ export default function PartyRoomView({ initialDetail }: { initialDetail: PartyR
     );
   }
 
+  function handleSelfMic() {
+    if (!currentSeat || !canUseMic) return;
+    const micEnabled = !currentSeat.micEnabled;
+    void runAction(
+      () => setPartyRoomSelfMic(detail.room.id, micEnabled),
+      micEnabled ? "Mikrofon pribadi diaktifkan" : "Mikrofon pribadi dimatikan"
+    );
+  }
+
   function handleKick(uid: string) {
     void runAction(
       () => kickPartyRoomMember(detail.room.id, uid),
@@ -154,6 +165,29 @@ export default function PartyRoomView({ initialDetail }: { initialDetail: PartyR
   const isMember = Boolean(currentMember);
   const currentRole = currentMember?.role;
   const canRaiseHand = currentRole === "listener";
+  const muteTargets = seats.filter((seat) => {
+    if (seat.status !== "occupied" || !seat.userId || seat.userId === detail.room.hostId || seat.userId === currentUid) return false;
+    const member = detail.members.find((item) => item.uid === seat.userId);
+    return member?.role === "speaker" || member?.role === "moderator";
+  });
+  const muteContent = (
+    <div className="room-ui-management">
+      <strong>Mute atau unmute speaker</strong>
+      {muteTargets.length === 0 ? <p>Tidak ada speaker lain yang dapat dimute.</p> : muteTargets.map((seat) => (
+        <button
+          type="button"
+          key={seat.seatNumber}
+          disabled={busy}
+          onClick={() => {
+            void runAction(
+              () => setPartyRoomSeatMuted(detail.room.id, seat.seatNumber, seat.micEnabled),
+              seat.micEnabled ? "Mikrofon speaker dimatikan" : "Mikrofon speaker diaktifkan"
+            ).then((success) => { if (success) setMuteOpen(false); });
+          }}
+        >{seat.micEnabled ? "Mute" : "Unmute"} · {seat.userName || seat.userId}</button>
+      ))}
+    </div>
+  );
 
   const moreContent = (
     <div className="room-ui-management">
@@ -206,6 +240,7 @@ export default function PartyRoomView({ initialDetail }: { initialDetail: PartyR
         room={detail.room}
         listenerCount={listenerCount}
         canInvite={canModerate}
+        busy={busy}
         onInvite={() => setMoreOpen(true)}
         onToggleMore={() => setMoreOpen((open) => !open)}
         onExit={() => void handleExit()}
@@ -236,7 +271,6 @@ export default function PartyRoomView({ initialDetail }: { initialDetail: PartyR
         seats={detail.seats}
         members={detail.members}
         currentUid={currentUid}
-        actorRole={currentRole}
         canModerate={canModerate}
         canRequestMic={canRaiseHand && detail.room.isLive}
         requestPending={micRequest?.status === "pending"}
@@ -251,6 +285,7 @@ export default function PartyRoomView({ initialDetail }: { initialDetail: PartyR
           () => setPartyRoomSeatLocked(detail.room.id, seatNumber, locked),
           locked ? "Kursi dikunci" : "Kursi dibuka"
         )}
+        onViewProfile={setSelectedProfile}
       />
 
       <div className="room-ui-content-grid">
@@ -267,9 +302,12 @@ export default function PartyRoomView({ initialDetail }: { initialDetail: PartyR
           seats={seats}
           micRequests={detail.micRequests}
           currentUid={currentUid}
-          actorRole={currentRole}
           canModerate={canModerate}
           busy={busy}
+          onMute={(seatNumber, muted) => void runAction(
+            () => setPartyRoomSeatMuted(detail.room.id, seatNumber, muted),
+            muted ? "Mikrofon dimatikan" : "Mikrofon diaktifkan"
+          )}
           onKick={handleKick}
           onApprove={(uid) => void runAction(
             () => approvePartyRoomMic(detail.room.id, uid),
@@ -284,15 +322,38 @@ export default function PartyRoomView({ initialDetail }: { initialDetail: PartyR
 
       {syncError && <p className="room-ui-sync-error" role="status">Sinkronisasi room tertunda: {syncError}</p>}
       {!isMember && !detail.room.isLive && <button className="room-ui-back" type="button" onClick={() => router.replace("/explore")}>Kembali ke Explore</button>}
+      {selectedProfile && (
+        <div className="room-ui-profile-backdrop" role="presentation" onClick={() => setSelectedProfile(null)}>
+          <section
+            className="room-ui-profile-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="room-ui-profile-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h2 id="room-ui-profile-title">Profil peserta</h2>
+            <strong>{selectedProfile.name}</strong>
+            <span>{selectedProfile.role} · Kursi {selectedProfile.seatNumber}</span>
+            <button type="button" onClick={() => setSelectedProfile(null)}>Tutup</button>
+          </section>
+        </div>
+      )}
       <RoomControls
         isMember={isMember}
         isLive={detail.room.isLive}
+        canUseMic={canUseMic}
+        micEnabled={currentSeat?.micEnabled ?? false}
+        canModerate={canModerate}
         canRaiseHand={canRaiseHand}
         requestPending={micRequest?.status === "pending"}
         busy={busy}
         moreOpen={moreOpen}
         moreContent={moreContent}
+        muteOpen={muteOpen}
+        muteContent={muteContent}
         onToggleMore={() => setMoreOpen((open) => !open)}
+        onToggleMute={() => setMuteOpen((open) => !open)}
+        onToggleMic={handleSelfMic}
         onRaiseHand={handleRequestMic}
         onOpenGifts={handleGift}
         onLeave={() => void handleExit()}

@@ -7,6 +7,7 @@ interface RoomHeaderProps {
   room: PartyRoom;
   listenerCount: number;
   canInvite: boolean;
+  busy: boolean;
   onInvite: () => void;
   onToggleMore: () => void;
   onExit: () => void;
@@ -16,6 +17,7 @@ export default function RoomHeader({
   room,
   listenerCount,
   canInvite,
+  busy,
   onInvite,
   onToggleMore,
   onExit
@@ -44,7 +46,7 @@ export default function RoomHeader({
         <button type="button" className="room-ui-icon-button" aria-label="Lainnya" onClick={onToggleMore}>
           <Ellipsis size={20} />
         </button>
-        <button type="button" className="room-ui-icon-button" aria-label="Keluar room" onClick={onExit}>
+        <button type="button" className="room-ui-icon-button" aria-label="Keluar room" disabled={busy} onClick={onExit}>
           <X size={20} />
         </button>
       </div>

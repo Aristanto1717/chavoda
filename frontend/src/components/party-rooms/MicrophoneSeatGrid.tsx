@@ -7,7 +7,6 @@ interface MicrophoneSeatGridProps {
   seats: PartyRoomSeat[];
   members: PartyRoomMember[];
   currentUid?: string;
-  actorRole?: PartyRoomMember["role"];
   canModerate: boolean;
   canRequestMic: boolean;
   requestPending: boolean;
@@ -16,6 +15,7 @@ interface MicrophoneSeatGridProps {
   onMute: (seatNumber: number, muted: boolean) => void;
   onKick: (uid: string) => void;
   onLock: (seatNumber: number, locked: boolean) => void;
+  onViewProfile: (profile: { uid: string; name: string; role: string; seatNumber: number }) => void;
 }
 
 export default function MicrophoneSeatGrid(props: MicrophoneSeatGridProps) {

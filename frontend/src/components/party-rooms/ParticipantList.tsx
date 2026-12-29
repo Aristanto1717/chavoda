@@ -7,9 +7,9 @@ interface ParticipantListProps {
   seats: PartyRoomSeat[];
   micRequests: PartyMicRequest[];
   currentUid?: string;
-  actorRole?: PartyRoomMember["role"];
   canModerate: boolean;
   busy: boolean;
+  onMute: (seatNumber: number, muted: boolean) => void;
   onKick: (uid: string) => void;
   onApprove: (uid: string) => void;
   onReject: (uid: string) => void;
@@ -19,6 +19,8 @@ interface Participant {
   uid: string;
   name: string;
   role: "Host" | "Speaker" | "Listener" | "Moderator";
+  seatNumber?: number;
+  micEnabled?: boolean;
 }
 
 function initials(name: string): string {
@@ -31,9 +33,9 @@ export default function ParticipantList({
   seats,
   micRequests,
   currentUid,
-  actorRole,
   canModerate,
   busy,
+  onMute,
   onKick,
   onApprove,
   onReject
@@ -48,7 +50,9 @@ export default function ParticipantList({
       return {
         uid: seat.userId!,
         name: seat.userName || member?.userName || seat.userId!,
-        role: member?.role === "moderator" ? "Moderator" : "Speaker"
+        role: member?.role === "moderator" ? "Moderator" : "Speaker",
+        seatNumber: seat.seatNumber,
+        micEnabled: seat.micEnabled
       };
     });
   const listeners: Participant[] = members
@@ -61,8 +65,7 @@ export default function ParticipantList({
   const mayKick = (participant: Participant) =>
     canModerate
     && participant.uid !== currentUid
-    && participant.uid !== room.hostId
-    && (actorRole !== "moderator" || participant.role !== "Moderator");
+    && participant.uid !== room.hostId;
 
   function renderParticipant(participant: Participant) {
     return (
@@ -76,6 +79,14 @@ export default function ParticipantList({
         <span className={`room-participant-role room-participant-role-${participant.role.toLowerCase()}`}>
           {participant.role}
         </span>
+        {canModerate && participant.seatNumber !== undefined && participant.uid !== currentUid && (
+          <button
+            type="button"
+            className="room-participant-kick"
+            disabled={busy}
+            onClick={() => onMute(participant.seatNumber!, participant.micEnabled === true)}
+          >{participant.micEnabled ? "Mute" : "Unmute"}</button>
+        )}
         {mayKick(participant) && (
           <button
             type="button"

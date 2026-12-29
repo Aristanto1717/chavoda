@@ -6,7 +6,6 @@ interface MicrophoneSeatProps {
   hostId: string;
   members: PartyRoomMember[];
   currentUid?: string;
-  actorRole?: PartyRoomMember["role"];
   canModerate: boolean;
   canRequestMic: boolean;
   requestPending: boolean;
@@ -15,6 +14,7 @@ interface MicrophoneSeatProps {
   onMute: (seatNumber: number, muted: boolean) => void;
   onKick: (uid: string) => void;
   onLock: (seatNumber: number, locked: boolean) => void;
+  onViewProfile: (profile: { uid: string; name: string; role: string; seatNumber: number }) => void;
 }
 
 export default function MicrophoneSeat({
@@ -22,7 +22,6 @@ export default function MicrophoneSeat({
   hostId,
   members,
   currentUid,
-  actorRole,
   canModerate,
   canRequestMic,
   requestPending,
@@ -30,7 +29,8 @@ export default function MicrophoneSeat({
   onRequestMic,
   onMute,
   onKick,
-  onLock
+  onLock,
+  onViewProfile
 }: MicrophoneSeatProps) {
   const member = seat.userId ? members.find((item) => item.uid === seat.userId) : undefined;
   const isHost = seat.seatNumber === 1;
@@ -40,8 +40,15 @@ export default function MicrophoneSeat({
     && seat.userId
     && seat.userId !== hostId
     && seat.userId !== currentUid
-    && (actorRole !== "moderator" || member?.role !== "moderator")
   );
+  const canMute = Boolean(
+    canModerate
+    && isOccupied
+    && seat.userId
+    && seat.userId !== hostId
+    && seat.userId !== currentUid
+  );
+  const canViewProfile = Boolean(isOccupied && seat.userId && !canModerate);
   const label = isHost ? "Host" : isOccupied ? "Speaker" : seat.status === "locked" ? "Terkunci" : "Kosong";
   const name = isOccupied
     ? seat.userName || member?.userName || seat.userId || "Speaker"
@@ -51,6 +58,25 @@ export default function MicrophoneSeat({
     <article
       className={`microphone-seat microphone-seat-${seat.status}`}
       aria-label={`Kursi ${seat.seatNumber}: ${name}`}
+      role={canViewProfile ? "button" : undefined}
+      tabIndex={canViewProfile ? 0 : undefined}
+      onClick={canViewProfile ? () => onViewProfile({
+        uid: seat.userId!,
+        name,
+        role: member?.role ?? "speaker",
+        seatNumber: seat.seatNumber
+      }) : undefined}
+      onKeyDown={canViewProfile ? (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onViewProfile({
+            uid: seat.userId!,
+            name,
+            role: member?.role ?? "speaker",
+            seatNumber: seat.seatNumber
+          });
+        }
+      } : undefined}
     >
       <span className="microphone-seat-number">{seat.seatNumber}</span>
       <div className="microphone-seat-avatar">
@@ -63,14 +89,14 @@ export default function MicrophoneSeat({
         {isHost && <Crown size={11} />}
         {label}
       </span>
-      {isOccupied && canModerate && (
+      {isOccupied && (canMute || canKick) && (
         <div className="microphone-seat-actions">
-          <button
+          {canMute && <button
             type="button"
             disabled={busy}
             aria-label={`${seat.micEnabled ? "Mute" : "Unmute"} kursi ${seat.seatNumber}`}
             onClick={() => onMute(seat.seatNumber, seat.micEnabled)}
-          >{seat.micEnabled ? <MicOff size={13} /> : <Mic size={13} />}</button>
+          >{seat.micEnabled ? <MicOff size={13} /> : <Mic size={13} />}</button>}
           {canKick && seat.userId && (
             <button type="button" disabled={busy} aria-label={`Keluarkan ${name}`} onClick={() => onKick(seat.userId!)}>
               <UserRoundX size={13} />

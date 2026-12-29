@@ -808,6 +808,8 @@ button, a, input, textarea, select { transition: border-color 150ms ease, backgr
 }
 .microphone-seat-occupied .microphone-seat-avatar { border-color: #db95ff; color: #f1d2ff; box-shadow: 0 0 15px #bb55ffad; }
 .microphone-seat-locked .microphone-seat-avatar { border-color: #746587; color: #9587aa; background: #1b1427; box-shadow: none; }
+.microphone-seat[role="button"] { cursor: pointer; }
+.microphone-seat[role="button"]:focus-visible { outline: 2px solid #db95ff; outline-offset: 3px; }
 .microphone-seat strong {
   overflow: hidden;
   width: 100%;
@@ -940,6 +942,11 @@ button, a, input, textarea, select { transition: border-color 150ms ease, backgr
 .room-ui-exit:disabled { opacity: .6; }
 .room-ui-more-panel { max-height: min(45dvh, 360px); overflow-y: auto; margin-bottom: 10px; padding: 12px; border: 1px solid #9a52d559; border-radius: 15px; background: #160a28f5; box-shadow: 0 12px 35px #0008; }
 .room-ui-management { display: grid; gap: 10px; }
+.room-ui-profile-backdrop { position: fixed; z-index: 30; inset: 0; display: grid; place-items: center; padding: 20px; background: #080411bd; }
+.room-ui-profile-dialog { display: grid; gap: 10px; width: min(100%, 320px); padding: 18px; border: 1px solid #9a52d559; border-radius: 16px; color: #f3e8ff; background: #160a28; box-shadow: 0 16px 50px #0009; }
+.room-ui-profile-dialog h2 { margin: 0; font-size: 15px; }
+.room-ui-profile-dialog span { color: #beacd2; font-size: 11px; }
+.room-ui-profile-dialog button { justify-self: end; padding: 7px 12px; border: 1px solid #9a52d5; border-radius: 8px; color: #fff; background: #321653; }
 .room-ui-management details { color: #e8daf8; font-size: 10px; }
 .room-ui-management details p { margin: 8px 0 0; color: #beacd2; white-space: pre-wrap; }
 .room-ui-management form { display: grid; gap: 5px; }

@@ -14,7 +14,13 @@ export type AuditAction =
   | "admin_role_change"
   | "event_create"
   | "event_update"
-  | "event_delete";
+  | "event_delete"
+  | "mute_other"
+  | "kick"
+  | "lock"
+  | "approve"
+  | "reject"
+  | "appoint_moderator";
 
 export interface AuditInput {
   actorUid: string;

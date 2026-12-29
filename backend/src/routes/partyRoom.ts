@@ -3,6 +3,7 @@ import { z } from "zod";
 import { db, FieldValue } from "../lib/firebaseAdmin.js";
 import { requireAuth, type AuthedRequest } from "../middleware/auth.js";
 import { createRateLimiter } from "../middleware/rateLimit.js";
+import type { RequestContext } from "../middleware/requestContext.js";
 import {
   closeRoom,
   createRoom,
@@ -87,11 +88,28 @@ function assertModerator(role: unknown): asserts role is "host" | "moderator" {
   }
 }
 
-function assertCanModerateTarget(actorRole: unknown, targetRole: unknown): void {
-  assertModerator(actorRole);
-  if (actorRole === "moderator" && (targetRole === "host" || targetRole === "moderator")) {
-    throw new RouteError("Moderators cannot moderate a host or another moderator.", 403);
-  }
+type ModerationAction = "mute_other" | "kick" | "lock" | "approve" | "reject" | "appoint_moderator";
+
+function addModerationAudit(
+  transaction: FirebaseFirestore.Transaction,
+  req: RequestContext,
+  actorUid: string,
+  action: ModerationAction,
+  targetType: string,
+  targetId: string,
+  metadata: Record<string, unknown> = {}
+): void {
+  const reference = db.collection("audit_logs").doc();
+  transaction.set(reference, {
+    id: reference.id,
+    actorUid,
+    action,
+    targetType,
+    targetId,
+    metadata,
+    requestId: req.requestId,
+    createdAt: FieldValue.serverTimestamp()
+  });
 }
 
 function parseSeatNumber(raw: string): number {
@@ -124,6 +142,7 @@ const createRoomSchema = z.object({
 });
 
 const joinSchema = z.object({ password: z.string().max(128).optional() }).strict();
+const selfMicSchema = z.object({ micEnabled: z.boolean() }).strict();
 const lockSchema = z.object({ locked: z.boolean() }).strict();
 const muteSchema = z.object({ muted: z.boolean() }).strict();
 const kickSchema = z.object({
@@ -165,11 +184,12 @@ router.get("/:id", requireAuth, async (req, res: Response) => {
   try {
     const id = routeId(req, "id");
     const uid = uidOf(req as AuthedRequest);
-    const [detail, requests] = await Promise.all([
-      getRoom({ roomId: id, uid }),
-      roomRef(id).collection("micRequests").where("status", "==", "pending").orderBy("requestedAt", "asc").get()
-    ]);
-    res.json({ ...detail, micRequests: requests.docs.map((document) => document.data()) });
+    const detail = await getRoom({ roomId: id, uid });
+    const role = detail.members.find((member) => member.uid === uid)?.role;
+    const requests = role === "host" || role === "moderator"
+      ? await roomRef(id).collection("micRequests").where("status", "==", "pending").orderBy("requestedAt", "asc").get()
+      : null;
+    res.json({ ...detail, micRequests: requests?.docs.map((document) => document.data()) ?? [] });
   } catch (error) {
     readError(error, "Unable to retrieve party room.", res);
   }
@@ -179,6 +199,7 @@ router.get("/:id/messages", requireAuth, async (req, res: Response) => {
   try {
     const id = routeId(req, "id");
     const uid = uidOf(req as AuthedRequest);
+    const cursor = typeof req.query.cursor === "string" ? req.query.cursor : undefined;
     const [roomSnapshot, memberSnapshot] = await Promise.all([
       roomRef(id).get(),
       memberRef(id, uid).get()
@@ -186,10 +207,14 @@ router.get("/:id/messages", requireAuth, async (req, res: Response) => {
     if (!roomSnapshot.exists) throw new RouteError("Party room not found.", 404);
     if (!memberSnapshot.exists) throw new RouteError("Join the room to read its chat.", 403);
 
-    const snapshot = await roomRef(id).collection("messages")
-      .orderBy("createdAt", "desc")
-      .limit(50)
-      .get();
+    const messagesCollection = roomRef(id).collection("messages");
+    let query: FirebaseFirestore.Query = messagesCollection.orderBy("createdAt", "desc");
+    if (cursor) {
+      const cursorSnapshot = await messagesCollection.doc(cursor).get();
+      if (!cursorSnapshot.exists) throw new RouteError("Invalid message cursor.", 400);
+      query = query.startAfter(cursorSnapshot);
+    }
+    const snapshot = await query.limit(50).get();
     const messages = snapshot.docs.map((document) => {
       const data = document.data();
       const timestamp = data.createdAt;
@@ -197,9 +222,18 @@ router.get("/:id/messages", requireAuth, async (req, res: Response) => {
         && typeof (timestamp as { toDate?: unknown }).toDate === "function"
         ? (timestamp as FirebaseFirestore.Timestamp).toDate().toISOString()
         : timestamp ?? null;
-      return { id: document.id, ...data, createdAt };
+      return {
+        id: document.id,
+        senderId: typeof data.senderId === "string" ? data.senderId : data.uid,
+        senderName: typeof data.senderName === "string" ? data.senderName : data.userName,
+        text: data.text,
+        createdAt
+      };
     }).reverse();
-    res.json({ messages });
+    res.json({
+      messages,
+      nextCursor: snapshot.docs.length === 50 ? snapshot.docs[snapshot.docs.length - 1].id : null
+    });
   } catch (error) {
     readError(error, "Unable to retrieve party room chat.", res);
   }
@@ -228,14 +262,15 @@ router.post("/:id/messages", requireAuth, roomMessageLimit, async (req, res: Res
       assertOpenRoom(roomSnapshot.data() as FirebaseFirestore.DocumentData);
       if (!memberSnapshot.exists) throw new RouteError("Join the room to send a message.", 403);
       transaction.set(messageRef, {
-        uid,
-        userName: displayName,
+        id: messageRef.id,
+        senderId: uid,
+        senderName: displayName,
         text: parsed.data.text,
         createdAt: FieldValue.serverTimestamp()
       });
     });
-    res.status(201).json({
-      message: { id: messageRef.id, uid, userName: displayName, text: parsed.data.text, createdAt }
+    res.status(200).json({
+      message: { id: messageRef.id, senderId: uid, senderName: displayName, text: parsed.data.text, createdAt }
     });
   } catch (error) {
     readError(error, "Unable to send party room message.", res);
@@ -270,6 +305,42 @@ router.post("/:id/leave", requireAuth, async (req, res: Response) => {
     res.json({ ok: true, ...await leaveRoom({ roomId: id, uid }) });
   } catch (error) {
     readError(error, "Unable to leave party room.", res);
+  }
+});
+
+router.post("/:id/me/mic", requireAuth, async (req, res: Response) => {
+  const parsed = selfMicSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Expected a micEnabled boolean." });
+    return;
+  }
+  try {
+    const id = routeId(req, "id");
+    const uid = uidOf(req as AuthedRequest);
+    const seats = seatReferences(id);
+    const seatNumber = await db.runTransaction(async (transaction) => {
+      const [roomSnapshot, memberSnapshot, ...seatSnapshots] = await Promise.all([
+        transaction.get(roomRef(id)),
+        transaction.get(memberRef(id, uid)),
+        ...seats.map((seat) => transaction.get(seat))
+      ]);
+      if (!roomSnapshot.exists) throw new RouteError("Party room not found.", 404);
+      if (!memberSnapshot.exists) throw new RouteError("Join the room before changing your microphone.", 403);
+      const role = memberSnapshot.data()?.role;
+      if (role !== "host" && role !== "moderator" && role !== "speaker") {
+        throw new RouteError("A microphone seat is required.", 403);
+      }
+      const seatIndex = seatSnapshots.findIndex((seat) =>
+        seat.exists && seat.data()?.status === "occupied" && seat.data()?.userId === uid
+      );
+      if (seatIndex < 0) throw new RouteError("Your occupied microphone seat was not found.", 404);
+      transaction.update(seats[seatIndex], { micEnabled: parsed.data.micEnabled });
+      transaction.update(memberRef(id, uid), { micEnabled: parsed.data.micEnabled });
+      return seatIndex + 1;
+    });
+    res.json({ ok: true, seatNumber, micEnabled: parsed.data.micEnabled });
+  } catch (error) {
+    readError(error, "Unable to update your microphone.", res);
   }
 });
 
@@ -336,11 +407,10 @@ router.post("/:id/mic-requests/:uid/approve", requireAuth, async (req, res: Resp
       assertOpenRoom(roomSnapshot.data() as FirebaseFirestore.DocumentData);
       assertModerator(actorSnapshot.data()?.role);
       if (banSnapshot.exists) throw new RouteError("User is banned from this room.", 403);
-      if (!targetSnapshot.exists || targetSnapshot.data()?.role !== "listener") {
-        throw new RouteError("Listener not found.", 404);
-      }
+      if (!targetSnapshot.exists) throw new RouteError("Room member not found.", 404);
+      if (targetSnapshot.data()?.role !== "listener") throw new RouteError("Target is not a listener.", 400);
       if (!micRequestSnapshot.exists || micRequestSnapshot.data()?.status !== "pending") {
-        throw new RouteError("No pending microphone request.", 409);
+        throw new RouteError("No pending microphone request.", 400);
       }
       const freeSeatIndex = seatSnapshots.findIndex((seat) => seat.exists && seat.data()?.status === "empty");
       if (freeSeatIndex < 0) throw new RouteError("All microphone seats are occupied or locked.", 409);
@@ -353,13 +423,22 @@ router.post("/:id/mic-requests/:uid/approve", requireAuth, async (req, res: Resp
         micEnabled: true,
         joinedAt: FieldValue.serverTimestamp()
       });
-      transaction.update(memberRef(id, targetUid), { role: "speaker" });
+      transaction.update(memberRef(id, targetUid), { role: "speaker", micEnabled: true });
       transaction.update(requestRef(id, targetUid), { status: "approved" });
       const room = roomSnapshot.data() as FirebaseFirestore.DocumentData;
       transaction.update(roomRef(id), {
         listenerCount: Math.max(0, (typeof room.listenerCount === "number" ? room.listenerCount : 0) - 1),
         updatedAt: FieldValue.serverTimestamp()
       });
+      addModerationAudit(
+        transaction,
+        req as RequestContext,
+        actorUid,
+        "approve",
+        "party_room_member",
+        targetUid,
+        { roomId: id, seatNumber }
+      );
       return { uid: targetUid, seatNumber, role: "speaker" };
     });
     res.json({ ok: true, ...result });
@@ -374,17 +453,29 @@ router.post("/:id/mic-requests/:uid/reject", requireAuth, async (req, res: Respo
     const targetUid = routeId(req, "uid");
     const actorUid = uidOf(req as AuthedRequest);
     await db.runTransaction(async (transaction) => {
-      const [roomSnapshot, actorSnapshot, requestSnapshot] = await Promise.all([
+      const [roomSnapshot, actorSnapshot, targetSnapshot, requestSnapshot] = await Promise.all([
         transaction.get(roomRef(id)),
         transaction.get(memberRef(id, actorUid)),
+        transaction.get(memberRef(id, targetUid)),
         transaction.get(requestRef(id, targetUid))
       ]);
       if (!roomSnapshot.exists) throw new RouteError("Party room not found.", 404);
       assertModerator(actorSnapshot.data()?.role);
+      if (!targetSnapshot.exists) throw new RouteError("Room member not found.", 404);
+      if (targetSnapshot.data()?.role !== "listener") throw new RouteError("Target is not a listener.", 400);
       if (!requestSnapshot.exists || requestSnapshot.data()?.status !== "pending") {
-        throw new RouteError("No pending microphone request.", 409);
+        throw new RouteError("No pending microphone request.", 400);
       }
       transaction.update(requestRef(id, targetUid), { status: "rejected" });
+      addModerationAudit(
+        transaction,
+        req as RequestContext,
+        actorUid,
+        "reject",
+        "party_room_member",
+        targetUid,
+        { roomId: id }
+      );
     });
     res.json({ ok: true, uid: targetUid, status: "rejected" });
   } catch (error) {
@@ -412,12 +503,21 @@ router.post("/:id/seats/:seatNumber/lock", requireAuth, async (req, res: Respons
       assertModerator(actorSnapshot.data()?.role);
       if (!seatSnapshot.exists) throw new RouteError("Seat not found.", 404);
       const seat = seatSnapshot.data() as FirebaseFirestore.DocumentData;
-      if (seatNumber === 1 && parsed.data.locked) throw new RouteError("The host seat cannot be locked.", 409);
-      if (seat.status === "occupied") throw new RouteError("An occupied seat cannot be locked.", 409);
+      if (seatNumber === 1 && parsed.data.locked) throw new RouteError("The host seat cannot be locked.", 400);
+      if (seat.status === "occupied") throw new RouteError("An occupied seat cannot be locked.", 400);
       transaction.update(seatRef(id, seatNumber), {
         status: parsed.data.locked ? "locked" : "empty",
         micEnabled: false
       });
+      addModerationAudit(
+        transaction,
+        req as RequestContext,
+        actorUid,
+        "lock",
+        "party_room_seat",
+        `${id}:${seatNumber}`,
+        { roomId: id, seatNumber, locked: parsed.data.locked }
+      );
     });
     res.json({ ok: true, seatNumber, status: parsed.data.locked ? "locked" : "empty" });
   } catch (error) {
@@ -443,10 +543,32 @@ router.post("/:id/seats/:seatNumber/mute", requireAuth, async (req, res: Respons
       ]);
       if (!roomSnapshot.exists) throw new RouteError("Party room not found.", 404);
       assertModerator(actorSnapshot.data()?.role);
-      if (!seatSnapshot.exists || seatSnapshot.data()?.status !== "occupied") {
-        throw new RouteError("Occupied seat not found.", 404);
+      if (!seatSnapshot.exists) throw new RouteError("Seat not found.", 404);
+      const seat = seatSnapshot.data() as FirebaseFirestore.DocumentData;
+      if (seat.status !== "occupied" || typeof seat.userId !== "string") {
+        throw new RouteError("Target seat is not occupied by a speaker.", 400);
+      }
+      if (seat.userId === roomSnapshot.data()?.hostId || seatNumber === 1) {
+        throw new RouteError("The host cannot be muted.", 403);
+      }
+      if (actorUid === seat.userId) throw new RouteError("Use self microphone control for your own seat.", 400);
+      const targetSnapshot = await transaction.get(memberRef(id, seat.userId));
+      if (!targetSnapshot.exists) throw new RouteError("Speaker not found.", 404);
+      const targetRole = targetSnapshot.data()?.role;
+      if (targetRole !== "speaker" && targetRole !== "moderator") {
+        throw new RouteError("Target is not a speaker.", 400);
       }
       transaction.update(seatRef(id, seatNumber), { micEnabled: !parsed.data.muted });
+      transaction.update(memberRef(id, seat.userId), { micEnabled: !parsed.data.muted });
+      addModerationAudit(
+        transaction,
+        req as RequestContext,
+        actorUid,
+        "mute_other",
+        "party_room_member",
+        seat.userId,
+        { roomId: id, seatNumber, muted: parsed.data.muted }
+      );
     });
     res.json({ ok: true, seatNumber, micEnabled: !parsed.data.muted });
   } catch (error) {
@@ -475,9 +597,12 @@ router.post("/:id/members/:uid/kick", requireAuth, async (req, res: Response) =>
       ]);
       if (!roomSnapshot.exists) throw new RouteError("Party room not found.", 404);
       const actorRole = actorSnapshot.data()?.role;
-      assertCanModerateTarget(actorRole, targetSnapshot.data()?.role);
-      if (actorUid === targetUid) throw new RouteError("You cannot kick yourself.", 409);
+      assertModerator(actorRole);
+      if (actorUid === targetUid) throw new RouteError("You cannot kick yourself.", 400);
       if (!targetSnapshot.exists) throw new RouteError("Room member not found.", 404);
+      if (targetUid === roomSnapshot.data()?.hostId || targetSnapshot.data()?.role === "host") {
+        throw new RouteError("The host cannot be kicked.", 403);
+      }
       const room = roomSnapshot.data() as FirebaseFirestore.DocumentData;
       const wasSeated = seatSnapshots.some((seat) => seat.exists && seat.data()?.userId === targetUid);
       const isListener = targetUid !== room.hostId && !wasSeated;
@@ -509,6 +634,15 @@ router.post("/:id/members/:uid/kick", requireAuth, async (req, res: Response) =>
           createdAt: FieldValue.serverTimestamp()
         });
       }
+      addModerationAudit(
+        transaction,
+        req as RequestContext,
+        actorUid,
+        "kick",
+        "party_room_member",
+        targetUid,
+        { roomId: id, banned: parsed.data.ban }
+      );
     });
     res.json({ ok: true, uid: targetUid, banned: parsed.data.ban });
   } catch (error) {
@@ -534,10 +668,18 @@ router.post("/:id/moderators", requireAuth, async (req, res: Response) => {
       ]);
       if (!roomSnapshot.exists) throw new RouteError("Party room not found.", 404);
       if (actorSnapshot.data()?.role !== "host") throw new RouteError("Only the host can appoint moderators.", 403);
-      if (!targetSnapshot.exists || targetSnapshot.data()?.role === "host") {
-        throw new RouteError("Room member not found.", 404);
-      }
+      if (!targetSnapshot.exists) throw new RouteError("Room member not found.", 404);
+      if (targetSnapshot.data()?.role === "host") throw new RouteError("The host cannot be appointed as a moderator.", 400);
       transaction.update(memberRef(id, targetUid), { role: "moderator" });
+      addModerationAudit(
+        transaction,
+        req as RequestContext,
+        actorUid,
+        "appoint_moderator",
+        "party_room_member",
+        targetUid,
+        { roomId: id }
+      );
     });
     res.json({ ok: true, uid: targetUid, role: "moderator" });
   } catch (error) {

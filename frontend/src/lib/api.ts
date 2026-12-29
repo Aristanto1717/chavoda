@@ -159,15 +159,21 @@ export interface PartyRoomMember {
   uid: string;
   role: PartyRoomRole;
   userName?: string;
+  micEnabled?: boolean;
   joinedAt?: unknown;
 }
 
 export interface PartyRoomMessage {
   id: string;
-  uid: string;
-  userName: string;
+  senderId: string;
+  senderName: string;
   text: string;
   createdAt?: unknown;
+}
+
+export interface PartyRoomMessagesPage {
+  messages: PartyRoomMessage[];
+  nextCursor: string | null;
 }
 
 export interface PartyMicRequest {
@@ -702,12 +708,16 @@ export async function getPartyRoom(id: string): Promise<PartyRoomDetail> {
   return apiFetch<PartyRoomDetail>(`/api/party-rooms/${encodeURIComponent(id)}`, { method: "GET" });
 }
 
-export async function getPartyRoomMessages(id: string): Promise<PartyRoomMessage[]> {
-  const response = await apiFetch<{ messages: PartyRoomMessage[] }>(
-    `/api/party-rooms/${encodeURIComponent(id)}/messages`,
+export async function getPartyRoomMessages(id: string, cursor?: string): Promise<PartyRoomMessagesPage> {
+  const suffix = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+  const response = await apiFetch<{ messages?: PartyRoomMessage[]; nextCursor?: string | null }>(
+    `/api/party-rooms/${encodeURIComponent(id)}/messages${suffix}`,
     { method: "GET" }
   );
-  return response.messages;
+  return {
+    messages: Array.isArray(response.messages) ? response.messages : [],
+    nextCursor: typeof response.nextCursor === "string" ? response.nextCursor : null
+  };
 }
 
 export async function sendPartyRoomMessage(id: string, text: string): Promise<PartyRoomMessage> {
@@ -727,6 +737,13 @@ export async function joinPartyRoom(id: string, password?: string): Promise<{ ro
 
 export async function leavePartyRoom(id: string): Promise<{ ok: true; listenerCount: number }> {
   return apiFetch(`/api/party-rooms/${encodeURIComponent(id)}/leave`, { method: "POST", body: "{}" });
+}
+
+export async function setPartyRoomSelfMic(id: string, micEnabled: boolean): Promise<{ ok: true; seatNumber: number; micEnabled: boolean }> {
+  return apiFetch(`/api/party-rooms/${encodeURIComponent(id)}/me/mic`, {
+    method: "POST",
+    body: JSON.stringify({ micEnabled })
+  });
 }
 
 export async function requestPartyRoomMic(id: string): Promise<{ request: PartyMicRequest; queued: boolean; alreadyRequested: boolean }> {

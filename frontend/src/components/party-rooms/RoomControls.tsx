@@ -6,12 +6,19 @@ import type { ReactNode } from "react";
 interface RoomControlsProps {
   isMember: boolean;
   isLive: boolean;
+  canUseMic: boolean;
+  micEnabled: boolean;
+  canModerate: boolean;
   canRaiseHand: boolean;
   requestPending: boolean;
   busy: boolean;
   moreOpen: boolean;
   moreContent: ReactNode;
+  muteOpen: boolean;
+  muteContent: ReactNode;
   onToggleMore: () => void;
+  onToggleMute: () => void;
+  onToggleMic: () => void;
   onRaiseHand: () => void;
   onOpenGifts: () => void;
   onLeave: () => void;
@@ -20,12 +27,19 @@ interface RoomControlsProps {
 export default function RoomControls({
   isMember,
   isLive,
+  canUseMic,
+  micEnabled,
+  canModerate,
   canRaiseHand,
   requestPending,
   busy,
   moreOpen,
   moreContent,
+  muteOpen,
+  muteContent,
   onToggleMore,
+  onToggleMute,
+  onToggleMic,
   onRaiseHand,
   onOpenGifts,
   onLeave
@@ -35,11 +49,26 @@ export default function RoomControls({
   return (
     <footer className="room-ui-controls">
       {moreOpen && <div className="room-ui-more-panel">{moreContent}</div>}
+      {muteOpen && <div className="room-ui-more-panel" aria-label="Kontrol mute speaker">{muteContent}</div>}
       <div className="room-ui-control-list">
-        <button type="button" className="room-ui-control" disabled title="Voice belum aktif karena LiveKit masih stub">
-          <span><Mic size={21} /></span><small>Mic</small>
+        <button
+          type="button"
+          className="room-ui-control"
+          disabled={!isLive || !canUseMic || busy}
+          title={!canUseMic ? "Minta kursi dulu" : undefined}
+          aria-pressed={micEnabled}
+          onClick={onToggleMic}
+        >
+          <span>{micEnabled ? <Mic size={21} /> : <MicOff size={21} />}</span><small>{micEnabled ? "Mic Aktif" : "Mic Mati"}</small>
         </button>
-        <button type="button" className="room-ui-control" disabled title="Voice belum aktif karena LiveKit masih stub">
+        <button
+          type="button"
+          className="room-ui-control"
+          disabled={!canModerate || !isLive || busy}
+          title={!canModerate ? "Khusus host/moderator" : undefined}
+          aria-expanded={muteOpen}
+          onClick={onToggleMute}
+        >
           <span><MicOff size={21} /></span><small>Mute</small>
         </button>
         <button

@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { MessageCircle, Send } from "lucide-react";
 import { getPartyRoomMessages, sendPartyRoomMessage, type PartyRoomMessage } from "@/lib/api";
+import { useAppServices } from "@/components/layout/AppShell";
 
 interface RoomChatProps {
   roomId: string;
@@ -20,56 +21,92 @@ function messageTime(value: unknown): string {
 }
 
 function messageInitial(message: PartyRoomMessage): string {
-  return message.userName.trim().slice(0, 1).toUpperCase() || "?";
+  return message.senderName.trim().slice(0, 1).toUpperCase() || "?";
 }
 
 export default function RoomChat({ roomId, isMember, isLive, currentUid, onOpenGifts }: RoomChatProps) {
+  const { notify } = useAppServices();
   const [messages, setMessages] = useState<PartyRoomMessage[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [error, setError] = useState("");
   const bottomRef = useRef<HTMLDivElement>(null);
-
-  const refreshMessages = useCallback(async () => {
-    const response = await getPartyRoomMessages(roomId);
-    setMessages(response);
-    setError("");
-  }, [roomId]);
+  const skipNextAutoScrollRef = useRef(false);
 
   useEffect(() => {
     if (!isMember) return;
     let active = true;
+    let timer: number | null = null;
+    let hasLoaded = false;
+    let refreshing = false;
     const refresh = async () => {
-      if (document.visibilityState !== "visible") return;
+      if (refreshing) return;
+      refreshing = true;
       try {
         const response = await getPartyRoomMessages(roomId);
         if (active) {
-          setMessages(response);
+          setMessages((current) => mergeMessages(current, response.messages));
+          if (!hasLoaded) setNextCursor(response.nextCursor);
+          hasLoaded = true;
           setError("");
         }
       } catch (refreshError) {
         if (active) setError(refreshError instanceof Error ? refreshError.message : "Chat belum dapat dimuat.");
       } finally {
         if (active) setLoading(false);
+        refreshing = false;
       }
     };
-    const timer = window.setInterval(() => void refresh(), 3000);
+    const startPolling = () => {
+      if (timer !== null || document.visibilityState !== "visible") return;
+      void refresh();
+      timer = window.setInterval(() => void refresh(), 3000);
+    };
+    const stopPolling = () => {
+      if (timer === null) return;
+      window.clearInterval(timer);
+      timer = null;
+    };
     const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") void refresh();
+      if (document.visibilityState === "visible") startPolling();
+      else stopPolling();
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
-    void refresh();
+    startPolling();
     return () => {
       active = false;
-      window.clearInterval(timer);
+      stopPolling();
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [isMember, roomId]);
 
   useEffect(() => {
+    if (skipNextAutoScrollRef.current) {
+      skipNextAutoScrollRef.current = false;
+      return;
+    }
     bottomRef.current?.scrollIntoView({ block: "end" });
   }, [messages]);
+
+  async function loadOlderMessages() {
+    if (!nextCursor || loadingOlder) return;
+    setLoadingOlder(true);
+    try {
+      const response = await getPartyRoomMessages(roomId, nextCursor);
+      skipNextAutoScrollRef.current = true;
+      setMessages((current) => mergeMessages(current, response.messages));
+      setNextCursor(response.nextCursor);
+    } catch (loadError) {
+      const message = loadError instanceof Error ? loadError.message : "Pesan lama belum dapat dimuat.";
+      setError(message);
+      notify(message);
+    } finally {
+      setLoadingOlder(false);
+    }
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -78,11 +115,14 @@ export default function RoomChat({ roomId, isMember, isLive, currentUid, onOpenG
     setSending(true);
     setError("");
     try {
-      await sendPartyRoomMessage(roomId, message);
+      const sent = await sendPartyRoomMessage(roomId, message);
+      setMessages((current) => mergeMessages(current, [sent]));
       setText("");
-      await refreshMessages();
+      notify("Pesan terkirim");
     } catch (sendError) {
-      setError(sendError instanceof Error ? sendError.message : "Pesan belum dapat dikirim.");
+      const message = sendError instanceof Error ? sendError.message : "Pesan belum dapat dikirim.";
+      setError(message);
+      notify(message);
     } finally {
       setSending(false);
     }
@@ -103,19 +143,24 @@ export default function RoomChat({ roomId, isMember, isLive, currentUid, onOpenG
       ) : (
         <>
           <div className="room-ui-chat-messages" aria-live="polite">
+            {nextCursor && (
+              <button type="button" disabled={loadingOlder} onClick={() => void loadOlderMessages()}>
+                {loadingOlder ? "Memuat..." : "Muat pesan sebelumnya"}
+              </button>
+            )}
             {loading ? (
               <div className="room-ui-chat-state">Memuat chat...</div>
             ) : messages.length === 0 ? (
               <div className="room-ui-chat-state">Belum ada pesan. Mulai percakapan room.</div>
             ) : messages.map((message) => (
               <article
-                className={`room-ui-message ${message.uid === currentUid ? "room-ui-message-own" : ""}`}
+                className={`room-ui-message ${message.senderId === currentUid ? "room-ui-message-own" : ""}`}
                 key={message.id}
               >
                 <span className="room-ui-message-avatar">{messageInitial(message)}</span>
                 <div className="room-ui-message-body">
                   <div className="room-ui-message-meta">
-                    <strong>{message.uid === currentUid ? "Kamu" : message.userName}</strong>
+                    <strong>{message.senderId === currentUid ? "Kamu" : message.senderName}</strong>
                     <time>{messageTime(message.createdAt)}</time>
                   </div>
                   <p>{message.text}</p>
@@ -143,4 +188,14 @@ export default function RoomChat({ roomId, isMember, isLive, currentUid, onOpenG
       )}
     </section>
   );
+}
+
+function mergeMessages(current: PartyRoomMessage[], incoming: PartyRoomMessage[]): PartyRoomMessage[] {
+  const messages = new Map(current.map((message) => [message.id, message]));
+  for (const message of incoming) messages.set(message.id, message);
+  return [...messages.values()].sort((left, right) => {
+    const leftTime = typeof left.createdAt === "string" ? Date.parse(left.createdAt) : 0;
+    const rightTime = typeof right.createdAt === "string" ? Date.parse(right.createdAt) : 0;
+    return leftTime - rightTime;
+  });
 }

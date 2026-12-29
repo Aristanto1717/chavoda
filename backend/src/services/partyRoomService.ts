@@ -165,6 +165,7 @@ export async function createRoom(input: CreateRoomInput): Promise<{ roomId: stri
         uid: data.hostId,
         userName: data.hostName,
         role: "host",
+        micEnabled: true,
         joinedAt: now
       });
       for (let index = 0; index < seats.length; index += 1) {
@@ -284,6 +285,7 @@ export async function joinRoom(input: {
         uid: input.uid,
         userName: name.data,
         role: "listener",
+        micEnabled: false,
         joinedAt: FieldValue.serverTimestamp()
       });
       transaction.update(reference, {
