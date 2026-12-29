@@ -19,7 +19,8 @@ import {
   rejectPartyRoomMic,
   setPartyRoomSeatLocked,
   setPartyRoomSeatMuted,
-  type PartyRoomDetail
+  type PartyRoomDetail,
+  type PartyRoomSeat
 } from "@/lib/api";
 
 export default function PartyRoomView({ initialDetail }: { initialDetail: PartyRoomDetail }) {
@@ -49,7 +50,7 @@ export default function PartyRoomView({ initialDetail }: { initialDetail: PartyR
   useEffect(() => {
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") void refresh();
-    }, 5000);
+    }, 3000);
     return () => window.clearInterval(timer);
   }, [refresh]);
 
@@ -95,7 +96,14 @@ export default function PartyRoomView({ initialDetail }: { initialDetail: PartyR
   }
 
   const isMember = Boolean(currentMember);
-  const speakers = detail.seats.filter((seat) => seat.status === "occupied");
+  const seats = Array.from({ length: 10 }, (_, index): PartyRoomSeat =>
+    detail.seats.find((seat) => seat.seatNumber === index + 1) ?? {
+      seatNumber: index + 1,
+      status: "empty" as const,
+      micEnabled: false
+    }
+  );
+  const speakers = seats.filter((seat) => seat.status === "occupied");
   const listeners = detail.members.filter((member) => member.role === "listener");
 
   return (
@@ -127,7 +135,7 @@ export default function PartyRoomView({ initialDetail }: { initialDetail: PartyR
       <section className="party-seat-section">
         <div className="party-section-heading"><h2>Kursi mikrofon</h2><span>{speakers.length}/10 speaker</span></div>
         <div className="party-seat-grid">
-          {detail.seats.map((seat) => (
+          {seats.map((seat) => (
             <article className={`party-seat party-seat-${seat.status}`} key={seat.seatNumber}>
               <span className="party-seat-number">{seat.seatNumber}</span>
               {seat.status === "locked" ? <LockKeyhole size={20} /> : seat.status === "occupied" ? (seat.micEnabled ? <Mic2 size={20} /> : <MicOff size={20} />) : <Mic2 size={20} />}

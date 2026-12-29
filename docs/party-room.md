@@ -37,6 +37,12 @@ All endpoints require `Authorization: Bearer <Firebase ID token>`.
 
 Room creation accepts `name`, optional `description`, `category` (`musik`, `game`, `ngobrol`, `edukasi`, `lainnya`), optional `type`, password only for password rooms, `rules`, `welcomeMessage`, and `announcement`.
 
+## Web room UI
+
+The `/rooms/[roomId]` page displays ten seat positions (seat 1 for the host and seats 2–10 for other speakers), listeners, and an empty-list state. Missing seat records are rendered as empty positions so the grid remains ten seats. Listeners can request a microphone; hosts/moderators can approve or reject requests, mute speakers, kick members, and lock/unlock empty seats. Room details are refreshed every three seconds while the tab is visible. Initial loading, load failure, and refresh failure are surfaced in the UI.
+
+Chat is currently a placeholder, and seat mute state does not activate audio while LiveKit is disabled. These controls manage room metadata only; they do not grant a client permission to publish audio.
+
 ## Business rules
 
 - Seat 1 belongs to the host; maximum simultaneous speakers is ten (host plus nine others).
