@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { CheckCheck } from "lucide-react";
-import { getNotifications, markAllNotificationsRead, markNotificationRead, type NotificationItem } from "@/lib/api";
+import { useRouter } from "next/navigation";
+import { acceptPartyRoomInvite, declinePartyRoomInvite, getNotifications, joinPartyRoom, markAllNotificationsRead, markNotificationRead, type NotificationItem } from "@/lib/api";
 import { useAppServices } from "@/components/layout/AppShell";
 import LoadingSkeleton from "@/components/ui/LoadingSkeleton";
 import EmptyState from "@/components/ui/EmptyState";
@@ -22,10 +23,12 @@ function relativeTime(value: unknown): string {
 }
 
 export default function NotificationsPage() {
+  const router = useRouter();
   const { notify, refreshUnreadNotifications } = useAppServices();
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [busyInviteId, setBusyInviteId] = useState<string | null>(null);
 
   async function refresh() {
     setLoading(true);
@@ -63,18 +66,69 @@ export default function NotificationsPage() {
     }
   }
 
+  async function acceptInvite(item: NotificationItem, roomId: string) {
+    setBusyInviteId(item.id);
+    try {
+      await acceptPartyRoomInvite(roomId);
+      await joinPartyRoom(roomId);
+      await markNotificationRead(item.id);
+      setItems((current) => current.map((entry) => entry.id === item.id ? { ...entry, read: true } : entry));
+      await refreshUnreadNotifications();
+      router.push(`/rooms/${encodeURIComponent(roomId)}`);
+    } catch (requestError) {
+      notify(requestError instanceof Error ? requestError.message : "Undangan belum dapat diterima");
+    } finally {
+      setBusyInviteId(null);
+    }
+  }
+
+  async function declineInvite(item: NotificationItem, roomId: string) {
+    setBusyInviteId(item.id);
+    try {
+      await declinePartyRoomInvite(roomId);
+      await markNotificationRead(item.id);
+      setItems((current) => current.map((entry) => entry.id === item.id ? { ...entry, read: true } : entry));
+      await refreshUnreadNotifications();
+      notify("Undangan ditolak");
+    } catch (requestError) {
+      notify(requestError instanceof Error ? requestError.message : "Undangan belum dapat ditolak");
+    } finally {
+      setBusyInviteId(null);
+    }
+  }
+
+  async function viewInvite(item: NotificationItem, roomId: string) {
+    try {
+      await readItem(item);
+      router.push(`/rooms/${encodeURIComponent(roomId)}`);
+    } catch (requestError) {
+      notify(requestError instanceof Error ? requestError.message : "Notifikasi belum dapat dibuka");
+    }
+  }
+
   return (
     <>
       <div className="section-row notification-heading"><h1>Notifikasi</h1><button type="button" onClick={() => void readAll()}><CheckCheck size={15} /> Tandai semua dibaca</button></div>
       <section className="notification-list">
         {loading ? <LoadingSkeleton count={5} /> : error ? <ErrorState message={error} onRetry={() => void refresh()} /> : items.length === 0 ? (
           <EmptyState title="Belum ada notifikasi" description="Aktivitas reward dan gift akan muncul di sini." />
-        ) : items.map((item) => (
-          <button type="button" className={`notification-item ${item.read ? "" : "notification-unread"}`} key={item.id} onClick={() => void readItem(item)}>
-            {!item.read && <i className="notification-unread-dot" />}
-            <span><strong>{item.title}</strong><small>{item.body}</small><time>{relativeTime(item.createdAt)}</time></span>
-          </button>
-        ))}
+        ) : items.map((item) => {
+          const roomId = item.type === "room_invite" && typeof item.data?.roomId === "string" ? item.data.roomId : null;
+          const inviteBusy = busyInviteId === item.id;
+          return (
+            <article className="notification-card" key={item.id}>
+              <button type="button" className={`notification-item ${item.read ? "" : "notification-unread"}`} onClick={() => void readItem(item)}>
+                {!item.read && <i className="notification-unread-dot" />}
+                <span><strong>{item.title}</strong><small>{item.body}</small><time>{relativeTime(item.createdAt)}</time></span>
+              </button>
+              {roomId && <div className="notification-invite-actions">
+                <button type="button" disabled={inviteBusy} onClick={() => void viewInvite(item, roomId)}>Lihat Room</button>
+                <button type="button" disabled={inviteBusy} onClick={() => void acceptInvite(item, roomId)}>{inviteBusy ? "Memproses..." : "Terima & buka room"}</button>
+                <button type="button" disabled={inviteBusy} onClick={() => void declineInvite(item, roomId)}>Tolak</button>
+              </div>}
+            </article>
+          );
+        })}
       </section>
     </>
   );

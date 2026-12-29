@@ -2,6 +2,7 @@ import { randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:cry
 import { promisify } from "node:util";
 import { z } from "zod";
 import { db, FieldValue } from "../lib/firebaseAdmin.js";
+import { writeAuditLog } from "./auditService.js";
 
 const scrypt = promisify(scryptCallback);
 const SEAT_COUNT = 10;
@@ -9,7 +10,12 @@ const categories = ["musik", "game", "ngobrol", "edukasi", "lainnya"] as const;
 const roomTypes = ["public", "private", "password"] as const;
 
 export class PartyRoomServiceError extends Error {
-  constructor(message: string, readonly status: number, readonly roomId?: string) {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly roomId?: string,
+    readonly code?: string
+  ) {
     super(message);
     this.name = "PartyRoomServiceError";
   }
@@ -22,6 +28,7 @@ export interface CreateRoomInput {
   description: string;
   category: (typeof categories)[number];
   type: (typeof roomTypes)[number];
+  visibility?: "public" | "locked";
   password?: string;
   rules?: string;
   welcomeMessage?: string;
@@ -34,6 +41,7 @@ const createRoomSchema = z.object({
   description: z.string().trim().max(300),
   category: z.enum(categories),
   type: z.enum(roomTypes),
+  visibility: z.enum(["public", "locked"]).optional(),
   password: z.string().min(1).max(128).optional(),
   rules: z.string().trim().max(1000).optional(),
   welcomeMessage: z.string().trim().max(500).optional()
@@ -43,6 +51,12 @@ const createRoomSchema = z.object({
   }
   if (value.type !== "password" && value.password !== undefined) {
     context.addIssue({ code: "custom", path: ["password"], message: "Password is only allowed for password rooms." });
+  }
+  if (value.type === "private" && value.visibility === "public") {
+    context.addIssue({ code: "custom", path: ["visibility"], message: "Private rooms must have locked visibility." });
+  }
+  if (value.type === "password" && value.visibility === "locked") {
+    context.addIssue({ code: "custom", path: ["visibility"], message: "Password rooms must have public visibility." });
   }
 });
 
@@ -74,7 +88,22 @@ function seatRefs(roomId: string) {
 
 function sanitizeRoom(id: string, data: FirebaseFirestore.DocumentData) {
   const { passwordHash: _passwordHash, ...room } = data;
-  return { id, ...room };
+  return { id, ...room, visibility: roomVisibility(data) };
+}
+
+function roomVisibility(room: FirebaseFirestore.DocumentData): "public" | "locked" {
+  if (room.visibility === "locked" || room.type === "private") return "locked";
+  return "public";
+}
+
+function inviteIsValid(invite: FirebaseFirestore.DocumentData | undefined): boolean {
+  if (!invite || (invite.status !== "pending" && invite.status !== "accepted")) return false;
+  const expiry = invite.expiresAt instanceof Date
+    ? invite.expiresAt
+    : typeof invite.expiresAt?.toDate === "function"
+      ? invite.expiresAt.toDate()
+      : null;
+  return expiry instanceof Date && expiry.getTime() > Date.now();
 }
 
 function assertOpenRoom(room: FirebaseFirestore.DocumentData): void {
@@ -98,16 +127,13 @@ async function passwordMatches(password: string, passwordHash: unknown): Promise
   return timingSafeEqual(expected, actual);
 }
 
-function hasAccess(roomType: unknown, memberExists: boolean, inviteExists: boolean): boolean {
-  return roomType === "public" || memberExists || inviteExists;
-}
-
 export async function createRoom(input: CreateRoomInput): Promise<{ roomId: string }> {
   const parsed = createRoomSchema.safeParse(input);
   if (!parsed.success) {
     throw new PartyRoomServiceError("Invalid party room input.", 400);
   }
   const data = parsed.data;
+  const visibility = data.visibility ?? (data.type === "private" ? "locked" : "public");
   const reference = db.collection("rooms").doc();
   const now = FieldValue.serverTimestamp();
   const passwordHash = data.type === "password" ? await hashPassword(data.password ?? "") : undefined;
@@ -116,7 +142,8 @@ export async function createRoom(input: CreateRoomInput): Promise<{ roomId: stri
     name: data.name,
     description: data.description,
     category: data.category,
-    type: data.type,
+    type: data.type === "private" ? "public" : data.type,
+    visibility,
     ...(passwordHash ? { passwordHash } : {}),
     hostId: data.hostId,
     hostName: data.hostName,
@@ -197,7 +224,13 @@ export async function createRoom(input: CreateRoomInput): Promise<{ roomId: stri
   return { roomId: reference.id };
 }
 
-export async function listRooms(input: { limit?: number; cursor?: string }): Promise<{
+export async function listRooms(input: {
+  uid: string;
+  limit?: number;
+  cursor?: string;
+  category?: (typeof categories)[number];
+  excludeMine?: boolean;
+}): Promise<{
   rooms: Array<Record<string, unknown>>;
   nextCursor: string | null;
 }> {
@@ -206,29 +239,110 @@ export async function listRooms(input: { limit?: number; cursor?: string }): Pro
     throw new PartyRoomServiceError("Room list limit must be between 1 and 50.", 400);
   }
   let query: FirebaseFirestore.Query = db.collection("rooms")
-    .where("type", "==", "public")
+    .where("isLive", "==", true)
     .orderBy("createdAt", "desc");
+  if (input.category) query = query.where("category", "==", input.category);
   if (input.cursor) {
     const cursor = await roomRef(input.cursor).get();
-    if (!cursor.exists || cursor.data()?.type !== "public") {
+    if (!cursor.exists) {
       throw new PartyRoomServiceError("Invalid room cursor.", 400);
     }
     query = query.startAfter(cursor);
   }
-  const snapshot = await query.limit(limit).get();
-  const rooms = snapshot.docs
-    .filter((document) => document.data().isLive === true)
-    .map((document) => sanitizeRoom(document.id, document.data()));
+  const rooms: Array<Record<string, unknown>> = [];
+  let pageQuery = query;
+  let lastDocument: FirebaseFirestore.QueryDocumentSnapshot | undefined;
+  let hasMore = false;
+  while (rooms.length <= limit) {
+    if (lastDocument) pageQuery = query.startAfter(lastDocument);
+    const snapshot = await pageQuery.limit(100).get();
+    if (snapshot.empty) break;
+    for (const document of snapshot.docs) {
+      lastDocument = document;
+      const room = document.data();
+      if (roomVisibility(room) !== "public") continue;
+      if (input.excludeMine !== false && room.hostId === input.uid) continue;
+      rooms.push(sanitizeRoom(document.id, room));
+      if (rooms.length > limit) {
+        hasMore = true;
+        break;
+      }
+    }
+    if (hasMore || snapshot.docs.length < 100) break;
+  }
+  const pageRooms = rooms.slice(0, limit);
   return {
-    rooms,
-    nextCursor: snapshot.docs.length === limit ? snapshot.docs[snapshot.docs.length - 1].id : null
+    rooms: pageRooms,
+    nextCursor: hasMore ? String(pageRooms[pageRooms.length - 1].id) : null
   };
+}
+
+export async function getMyRoom(uid: string): Promise<{ room: Record<string, unknown> | null }> {
+  const snapshot = await db.collection("rooms")
+    .where("hostId", "==", uid)
+    .where("isLive", "==", true)
+    .limit(1)
+    .get();
+  const document = snapshot.docs[0];
+  return { room: document ? sanitizeRoom(document.id, document.data()) : null };
+}
+
+export async function findRandomRoom(input: {
+  uid: string;
+  category?: (typeof categories)[number];
+  minAge?: number;
+  maxAge?: number;
+  minSpeakers?: number;
+  maxSpeakers?: number;
+}): Promise<{ roomId: string | null }> {
+  const query = db.collection("rooms")
+    .where("isLive", "==", true)
+    .orderBy("createdAt", "desc");
+  const candidateQuery = input.category
+    ? query.where("category", "==", input.category)
+    : query;
+  const snapshot = await candidateQuery.limit(200).get();
+  const candidates = snapshot.docs
+    .filter((document) => {
+      const room = document.data();
+      return roomVisibility(room) === "public"
+        && room.hostId !== input.uid;
+    })
+    .slice(0, 50);
+  const currentYear = new Date().getFullYear();
+  const eligible = await Promise.all(candidates.map(async (document) => {
+    const room = document.data();
+    if (input.minAge !== undefined || input.maxAge !== undefined) {
+      const host = await db.collection("users").doc(String(room.hostId)).get();
+      const birthYear = host.data()?.birthYear;
+      if (typeof birthYear !== "number" || !Number.isInteger(birthYear) || birthYear < 1900 || birthYear > currentYear) {
+        return null;
+      }
+      const age = currentYear - birthYear;
+      if ((input.minAge !== undefined && age < input.minAge) || (input.maxAge !== undefined && age > input.maxAge)) {
+        return null;
+      }
+    }
+    if (input.minSpeakers !== undefined || input.maxSpeakers !== undefined) {
+      const seats = await roomRef(document.id).collection("seats").where("status", "==", "occupied").get();
+      const count = seats.docs.length;
+      if ((input.minSpeakers !== undefined && count < input.minSpeakers)
+        || (input.maxSpeakers !== undefined && count > input.maxSpeakers)) {
+        return null;
+      }
+    }
+    return document.id;
+  }));
+  const roomIds = eligible.filter((id): id is string => id !== null);
+  if (roomIds.length === 0) return { roomId: null };
+  return { roomId: roomIds[Math.floor(Math.random() * roomIds.length)] };
 }
 
 export async function getRoom(input: { roomId: string; uid: string }): Promise<{
   room: Record<string, unknown>;
   seats: Array<FirebaseFirestore.DocumentData>;
   members: Array<FirebaseFirestore.DocumentData>;
+  inviteStatus?: "pending" | "accepted";
 }> {
   const [roomSnapshot, memberSnapshot, inviteSnapshot] = await Promise.all([
     roomRef(input.roomId).get(),
@@ -237,8 +351,16 @@ export async function getRoom(input: { roomId: string; uid: string }): Promise<{
   ]);
   if (!roomSnapshot.exists) throw new PartyRoomServiceError("Party room not found.", 404);
   const room = roomSnapshot.data() as FirebaseFirestore.DocumentData;
-  if (!hasAccess(room.type, memberSnapshot.exists, inviteSnapshot.exists)) {
-    throw new PartyRoomServiceError("Room membership or invite required.", 403);
+  const invite = inviteSnapshot.data();
+  const inviteValid = inviteIsValid(invite);
+  const canReadLockedRoom = memberSnapshot.exists || room.hostId === input.uid || inviteValid;
+  if (roomVisibility(room) === "locked" && !canReadLockedRoom) {
+    throw new PartyRoomServiceError(
+      "Room ini terkunci dan hanya dapat dibuka oleh anggota atau pengguna yang diundang.",
+      403,
+      undefined,
+      "ROOM_LOCKED_NO_INVITE"
+    );
   }
   const [seatsSnapshot, membersSnapshot] = await Promise.all([
     roomRef(input.roomId).collection("seats").orderBy("seatNumber", "asc").get(),
@@ -247,7 +369,10 @@ export async function getRoom(input: { roomId: string; uid: string }): Promise<{
   return {
     room: sanitizeRoom(roomSnapshot.id, room),
     seats: seatsSnapshot.docs.map((document) => document.data()),
-    members: membersSnapshot.docs.map((document) => document.data())
+    members: membersSnapshot.docs.map((document) => document.data()),
+    ...(inviteValid && (invite?.status === "pending" || invite?.status === "accepted")
+      ? { inviteStatus: invite.status }
+      : {})
   };
 }
 
@@ -256,6 +381,7 @@ export async function joinRoom(input: {
   uid: string;
   userName: string;
   password?: string;
+  requestId?: string;
 }): Promise<{ room: Record<string, unknown>; alreadyJoined: boolean }> {
   const name = z.string().trim().min(1).max(80).safeParse(input.userName);
   if (!name.success) throw new PartyRoomServiceError("Invalid user name.", 400);
@@ -273,10 +399,16 @@ export async function joinRoom(input: {
     const room = roomSnapshot.data() as FirebaseFirestore.DocumentData;
     assertOpenRoom(room);
     if (banSnapshot.exists) throw new PartyRoomServiceError("You are banned from this room.", 403);
-    if (!memberSnapshot.exists && !hasAccess(room.type, false, inviteSnapshot.exists)) {
-      if (room.type !== "password" || !(await passwordMatches(input.password ?? "", room.passwordHash))) {
-        throw new PartyRoomServiceError("Room membership, invite, or valid password required.", 403);
-      }
+    const inviteValid = inviteIsValid(inviteSnapshot.data());
+    if (roomVisibility(room) === "locked"
+      && !memberSnapshot.exists
+      && room.hostId !== input.uid
+      && !inviteValid) {
+      return { deniedLocked: true as const };
+    }
+    if (room.type === "password" && !memberSnapshot.exists && room.hostId !== input.uid
+      && !(await passwordMatches(input.password ?? "", room.passwordHash))) {
+      throw new PartyRoomServiceError("A valid room password is required.", 403, undefined, "ROOM_PASSWORD_REQUIRED");
     }
     let listenerCount = typeof room.listenerCount === "number" ? room.listenerCount : 0;
     if (!memberSnapshot.exists) {
@@ -295,10 +427,29 @@ export async function joinRoom(input: {
     }
     return {
       room: sanitizeRoom(reference.id, { ...room, listenerCount }),
-      alreadyJoined: memberSnapshot.exists
+      alreadyJoined: memberSnapshot.exists,
+      deniedLocked: false as const
     };
   });
-  return result;
+  if (result.deniedLocked) {
+    if (input.requestId) {
+      await writeAuditLog({
+        actorUid: input.uid,
+        action: "locked_join_denied",
+        targetType: "party_room",
+        targetId: input.roomId,
+        metadata: { reason: "missing_invite" },
+        requestId: input.requestId
+      });
+    }
+    throw new PartyRoomServiceError(
+      "Room ini terkunci dan membutuhkan undangan yang masih berlaku.",
+      403,
+      undefined,
+      "ROOM_LOCKED_NO_INVITE"
+    );
+  }
+  return { room: result.room, alreadyJoined: result.alreadyJoined };
 }
 
 export async function leaveRoom(input: { roomId: string; uid: string }): Promise<{ listenerCount: number }> {

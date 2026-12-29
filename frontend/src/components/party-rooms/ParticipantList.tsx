@@ -18,7 +18,7 @@ interface ParticipantListProps {
 interface Participant {
   uid: string;
   name: string;
-  role: "Host" | "Speaker" | "Listener" | "Moderator";
+  role: "Host" | "Speaker" | "Listener" | "Tamu" | "Moderator";
   seatNumber?: number;
   micEnabled?: boolean;
 }
@@ -60,7 +60,7 @@ export default function ParticipantList({
     .map((member) => ({
       uid: member.uid,
       name: member.userName || member.uid,
-      role: member.role === "moderator" ? "Moderator" : "Listener"
+      role: member.role === "moderator" ? "Moderator" : "Tamu"
     }));
   const mayKick = (participant: Participant) =>
     canModerate

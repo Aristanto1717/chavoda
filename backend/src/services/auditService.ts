@@ -20,7 +20,12 @@ export type AuditAction =
   | "lock"
   | "approve"
   | "reject"
-  | "appoint_moderator";
+  | "appoint_moderator"
+  | "invite"
+  | "accept_invite"
+  | "decline_invite"
+  | "revoke_invite"
+  | "locked_join_denied";
 
 export interface AuditInput {
   actorUid: string;

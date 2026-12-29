@@ -1,12 +1,12 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { useAppServices } from "@/components/layout/AppShell";
 import { PageTitle } from "@/components/ui/ChavodaUI";
-import { ApiError, closePartyRoom, createPartyRoom, type CreatePartyRoomInput, type PartyRoomCategory, type PartyRoomType } from "@/lib/api";
+import { ApiError, closePartyRoom, createPartyRoom, getMyPartyRoom, type CreatePartyRoomInput, type PartyRoomCategory, type PartyRoomType, type PartyRoomVisibility } from "@/lib/api";
 
 export default function CreatePartyRoomPage() {
   const router = useRouter();
@@ -15,11 +15,22 @@ export default function CreatePartyRoomPage() {
   const [description, setDescription] = useState("");
   const [category, setCategory] = useState<PartyRoomCategory>("ngobrol");
   const [type, setType] = useState<PartyRoomType>("public");
+  const [visibility, setVisibility] = useState<PartyRoomVisibility>("public");
   const [password, setPassword] = useState("");
   const [rules, setRules] = useState("");
   const [welcomeMessage, setWelcomeMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void getMyPartyRoom().then(({ room }) => {
+      if (active && room) router.replace(`/rooms/${encodeURIComponent(room.id)}`);
+    }).catch((error: unknown) => {
+      if (active) notify(error instanceof Error ? error.message : "Room aktif belum dapat diperiksa");
+    });
+    return () => { active = false; };
+  }, [notify, router]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -33,6 +44,7 @@ export default function CreatePartyRoomPage() {
       description: description.trim(),
       category,
       type,
+      visibility,
       ...(type === "password" ? { password } : {}),
       rules: rules.trim(),
       welcomeMessage: welcomeMessage.trim()
@@ -97,13 +109,25 @@ export default function CreatePartyRoomPage() {
           </select>
         </label>
         <label>
-          <span>Tipe room</span>
-          <select value={type} onChange={(event) => setType(event.target.value as PartyRoomType)}>
-            <option value="public">Publik</option>
-            <option value="private">Privat (undangan)</option>
-            <option value="password">Dengan password</option>
+          <span>Visibilitas</span>
+          <select value={visibility} onChange={(event) => {
+            const nextVisibility = event.target.value as PartyRoomVisibility;
+            setVisibility(nextVisibility);
+            if (nextVisibility === "locked") setType("public");
+          }}>
+            <option value="public">Publik — tampil di Explore</option>
+            <option value="locked">Locked — undangan saja</option>
           </select>
         </label>
+        {visibility === "public" && (
+          <label>
+            <span>Akses masuk</span>
+            <select value={type} onChange={(event) => setType(event.target.value as PartyRoomType)}>
+              <option value="public">Langsung masuk</option>
+              <option value="password">Minta password</option>
+            </select>
+          </label>
+        )}
         {type === "password" && (
           <label>
             <span>Password room</span>

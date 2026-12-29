@@ -6,8 +6,11 @@ import { useAuth } from "@/context/AuthContext";
 import { useAppServices } from "@/components/layout/AppShell";
 import {
   appointPartyRoomModerator,
+  acceptPartyRoomInvite,
   closePartyRoom,
+  declinePartyRoomInvite,
   getPartyRoom,
+  getPartyRoomInvites,
   inviteToPartyRoom,
   joinPartyRoom,
   kickPartyRoomMember,
@@ -15,10 +18,12 @@ import {
   requestPartyRoomMic,
   approvePartyRoomMic,
   rejectPartyRoomMic,
+  revokePartyRoomInvite,
   setPartyRoomSelfMic,
   setPartyRoomSeatLocked,
   setPartyRoomSeatMuted,
   type PartyRoomDetail,
+  type PartyRoomInvite,
   type PartyRoomSeat
 } from "@/lib/api";
 import RoomHeader from "./RoomHeader";
@@ -36,6 +41,7 @@ export default function PartyRoomView({ initialDetail }: { initialDetail: PartyR
   const [password, setPassword] = useState("");
   const [inviteUid, setInviteUid] = useState("");
   const [moderatorUid, setModeratorUid] = useState("");
+  const [roomInvites, setRoomInvites] = useState<PartyRoomInvite[]>([]);
   const [busy, setBusy] = useState(false);
   const [syncError, setSyncError] = useState("");
   const [moreOpen, setMoreOpen] = useState(false);
@@ -84,6 +90,15 @@ export default function PartyRoomView({ initialDetail }: { initialDetail: PartyR
     };
   }, [refresh]);
 
+  useEffect(() => {
+    if (!moreOpen || !canModerate) return;
+    let active = true;
+    void getPartyRoomInvites(detail.room.id)
+      .then((invites) => { if (active) setRoomInvites(invites); })
+      .catch((error: unknown) => { if (active) notify(error instanceof Error ? error.message : "Undangan belum dapat dimuat"); });
+    return () => { active = false; };
+  }, [canModerate, detail.room.id, moreOpen, notify]);
+
   async function runAction(action: () => Promise<unknown>, successMessage?: string): Promise<boolean> {
     setBusy(true);
     try {
@@ -105,6 +120,32 @@ export default function PartyRoomView({ initialDetail }: { initialDetail: PartyR
       "Berhasil masuk room"
     );
     if (joined) setPassword("");
+  }
+
+  async function handleAcceptInvite() {
+    setBusy(true);
+    try {
+      await acceptPartyRoomInvite(detail.room.id);
+      await joinPartyRoom(detail.room.id);
+      setDetail(await getPartyRoom(detail.room.id));
+      notify("Undangan diterima, kamu bergabung sebagai pendengar");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Undangan belum dapat diterima");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeclineInvite() {
+    setBusy(true);
+    try {
+      await declinePartyRoomInvite(detail.room.id);
+      notify("Undangan ditolak");
+      router.replace("/explore");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Undangan belum dapat ditolak");
+      setBusy(false);
+    }
   }
 
   async function handleExit() {
@@ -202,12 +243,28 @@ export default function PartyRoomView({ initialDetail }: { initialDetail: PartyR
               "Undangan room dikirim"
             ).then((success) => { if (success) setInviteUid(""); });
           }}>
-            <label htmlFor="party-room-invite">Undang dengan Firebase UID</label>
+            <label htmlFor="party-room-invite">Undang dengan Chavoda ID atau username</label>
             <div>
               <input id="party-room-invite" value={inviteUid} onChange={(event) => setInviteUid(event.target.value)} />
               <button type="submit" disabled={busy || !inviteUid.trim()}>Undang</button>
             </div>
           </form>
+          <div className="room-ui-management-invites">
+            <strong>Undangan aktif</strong>
+            {roomInvites.length === 0 ? <p>Belum ada undangan pending.</p> : roomInvites.map((invite) => (
+              <div key={invite.uid}>
+                <span>{invite.uid}</span>
+                <button type="button" disabled={busy} onClick={() => {
+                  void runAction(
+                    () => revokePartyRoomInvite(detail.room.id, invite.uid),
+                    "Undangan dibatalkan"
+                  ).then((success) => {
+                    if (success) setRoomInvites((current) => current.filter((entry) => entry.uid !== invite.uid));
+                  });
+                }}>Cabut</button>
+              </div>
+            ))}
+          </div>
           {currentRole === "host" && (
             <form onSubmit={(event) => {
               event.preventDefault();
@@ -254,15 +311,31 @@ export default function PartyRoomView({ initialDetail }: { initialDetail: PartyR
       {!detail.room.isLive && <p className="room-ui-closed" role="status">Room ini sudah ditutup.</p>}
       {!isMember && detail.room.isLive && (
         <section className="room-ui-join">
-          <p>Masuk sebagai pendengar untuk ikut chat dan mengangkat tangan.</p>
-          {detail.room.type === "password" && (
-            <label htmlFor="party-room-password">Password room
-              <input id="party-room-password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} />
-            </label>
+          {detail.room.visibility === "locked" ? (
+            <>
+              <p>Room ini hanya untuk pengguna yang mendapat undangan.</p>
+              {detail.inviteStatus === "pending" ? (
+                <div className="room-ui-invite-actions">
+                  <button className="room-ui-primary" type="button" disabled={busy} onClick={() => void handleAcceptInvite()}>{busy ? "Memproses..." : "Terima & Gabung"}</button>
+                  <button type="button" disabled={busy} onClick={() => void handleDeclineInvite()}>Tolak</button>
+                </div>
+              ) : detail.inviteStatus === "accepted" ? (
+                <button className="room-ui-primary" type="button" disabled={busy} onClick={() => void handleJoin()}>{busy ? "Memproses..." : "Gabung sebagai pendengar"}</button>
+              ) : <p>Undangan tidak tersedia atau sudah kedaluwarsa.</p>}
+            </>
+          ) : (
+            <>
+              <p>Masuk sebagai pendengar untuk ikut chat dan mengangkat tangan.</p>
+              {detail.room.type === "password" && (
+                <label htmlFor="party-room-password">Password room
+                  <input id="party-room-password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} />
+                </label>
+              )}
+              <button className="room-ui-primary" type="button" disabled={busy} onClick={() => void handleJoin()}>
+                {busy ? "Memproses..." : "Gabung sebagai pendengar"}
+              </button>
+            </>
           )}
-          <button className="room-ui-primary" type="button" disabled={busy} onClick={() => void handleJoin()}>
-            {busy ? "Memproses..." : "Gabung sebagai pendengar"}
-          </button>
         </section>
       )}
 

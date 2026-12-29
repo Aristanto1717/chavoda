@@ -6,7 +6,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAppServices } from "@/components/layout/AppShell";
 import { PageTitle } from "@/components/ui/ChavodaUI";
-import { createChatThread, discoverUsers, getVoiceCategories, joinRoom, listPartyRooms, listRooms, sendFriendRequest, type DiscoverUser, type PartyRoom, type VoiceCategory, type VoiceRoom } from "@/lib/api";
+import PartyRoomInviteControl from "@/components/party-rooms/PartyRoomInviteControl";
+import { ApiError, closePartyRoom, createChatThread, discoverUsers, findRandomPartyRoom, getMyPartyRoom, getVoiceCategories, joinPartyRoom, joinRoom, listPartyRooms, listRooms, sendFriendRequest, type DiscoverUser, type PartyRoom, type PartyRoomCategory, type VoiceCategory, type VoiceRoom } from "@/lib/api";
 
 
 export default function ExplorePage() {
@@ -16,6 +17,16 @@ export default function ExplorePage() {
 	const [partyRooms, setPartyRooms] = useState<PartyRoom[]>([]);
 	const [partyRoomCursor, setPartyRoomCursor] = useState<string | null>(null);
 	const [partyRoomsLoading, setPartyRoomsLoading] = useState(true);
+	const [myPartyRoom, setMyPartyRoom] = useState<PartyRoom | null>(null);
+	const [myPartyRoomLoading, setMyPartyRoomLoading] = useState(true);
+	const [closingMyRoom, setClosingMyRoom] = useState(false);
+	const [randomOpen, setRandomOpen] = useState(false);
+	const [randomCategory, setRandomCategory] = useState<PartyRoomCategory | "">("");
+	const [randomMinAge, setRandomMinAge] = useState("");
+	const [randomMaxAge, setRandomMaxAge] = useState("");
+	const [randomMinSpeakers, setRandomMinSpeakers] = useState("");
+	const [randomMaxSpeakers, setRandomMaxSpeakers] = useState("");
+	const [randomLoading, setRandomLoading] = useState(false);
 	const [category, setCategory] = useState<VoiceCategory | undefined>();
 	const [search, setSearch] = useState("");
 	const [loading, setLoading] = useState(true);
@@ -44,6 +55,10 @@ export default function ExplorePage() {
 			})
 			.catch((error: unknown) => notify(error instanceof Error ? error.message : "Party room belum dapat dimuat"))
 			.finally(() => setPartyRoomsLoading(false));
+		void getMyPartyRoom()
+			.then(({ room }) => setMyPartyRoom(room))
+			.catch((error: unknown) => notify(error instanceof Error ? error.message : "Room Saya belum dapat dimuat"))
+			.finally(() => setMyPartyRoomLoading(false));
 		void getVoiceCategories().then(setCategories).catch(() => setCategories([]));
 	}, [notify]);
 
@@ -51,7 +66,7 @@ export default function ExplorePage() {
 		if (!partyRoomCursor || partyRoomsLoading) return;
 		setPartyRoomsLoading(true);
 		try {
-			const result = await listPartyRooms(partyRoomCursor);
+			const result = await listPartyRooms({ cursor: partyRoomCursor });
 			setPartyRooms((current) => [...current, ...result.rooms]);
 			setPartyRoomCursor(result.nextCursor);
 		} catch (error) {
@@ -59,6 +74,76 @@ export default function ExplorePage() {
 		} finally {
 			setPartyRoomsLoading(false);
 		}
+	}
+
+	async function closeMyRoom() {
+		if (!myPartyRoom) return;
+		setClosingMyRoom(true);
+		try {
+			await closePartyRoom(myPartyRoom.id);
+			setMyPartyRoom(null);
+			notify("Party Room ditutup");
+		} catch (error) {
+			notify(error instanceof Error ? error.message : "Party Room belum dapat ditutup");
+		} finally {
+			setClosingMyRoom(false);
+		}
+	}
+
+	async function startRandomPartyRoom() {
+		const parseOptionalInteger = (value: string): number | undefined => value.trim() ? Number(value) : undefined;
+		const minAge = parseOptionalInteger(randomMinAge);
+		const maxAge = parseOptionalInteger(randomMaxAge);
+		const minSpeakers = parseOptionalInteger(randomMinSpeakers);
+		const maxSpeakers = parseOptionalInteger(randomMaxSpeakers);
+		const numbers = [minAge, maxAge, minSpeakers, maxSpeakers].filter((value): value is number => value !== undefined);
+		if (numbers.some((value) => !Number.isInteger(value))) {
+			notify("Filter umur dan jumlah speaker harus berupa bilangan bulat");
+			return;
+		}
+		if ((minAge !== undefined && (minAge < 13 || minAge > 100)) || (maxAge !== undefined && (maxAge < 13 || maxAge > 100))) {
+			notify("Umur harus berada di antara 13 dan 100 tahun");
+			return;
+		}
+		if ((minSpeakers !== undefined && (minSpeakers < 1 || minSpeakers > 10)) || (maxSpeakers !== undefined && (maxSpeakers < 1 || maxSpeakers > 10))) {
+			notify("Jumlah speaker harus berada di antara 1 dan 10");
+			return;
+		}
+		if ((minAge !== undefined && maxAge !== undefined && minAge > maxAge)
+			|| (minSpeakers !== undefined && maxSpeakers !== undefined && minSpeakers > maxSpeakers)) {
+			notify("Nilai minimum tidak boleh melebihi nilai maksimum");
+			return;
+		}
+		setRandomLoading(true);
+		try {
+			const { roomId } = await findRandomPartyRoom({
+				...(randomCategory ? { category: randomCategory } : {}),
+				...(minAge !== undefined ? { minAge } : {}),
+				...(maxAge !== undefined ? { maxAge } : {}),
+				...(minSpeakers !== undefined ? { minSpeakers } : {}),
+				...(maxSpeakers !== undefined ? { maxSpeakers } : {})
+			});
+			if (!roomId) {
+				notify("Belum ada Party Room publik yang cocok dengan filter");
+				return;
+			}
+			try {
+				await joinPartyRoom(roomId);
+				notify("Berhasil masuk Room Acak");
+			} catch (error) {
+				if (!(error instanceof ApiError) || error.code !== "ROOM_PASSWORD_REQUIRED") throw error;
+				notify("Room Acak ini meminta password sebelum masuk");
+			}
+			router.push(`/rooms/${encodeURIComponent(roomId)}`);
+		} catch (error) {
+			notify(error instanceof Error ? error.message : "Room Acak belum dapat dibuka");
+		} finally {
+			setRandomLoading(false);
+		}
+	}
+
+	function goToCreatePartyRoom() {
+		router.push(myPartyRoom ? `/rooms/${encodeURIComponent(myPartyRoom.id)}` : "/rooms/create");
 	}
 
 	async function handleJoin(room: VoiceRoom) {
@@ -123,9 +208,42 @@ export default function ExplorePage() {
 			<section className="party-room-section">
 				<div className="section-row">
 					<h2>Party Room</h2>
-					<Link className="party-create-link" href="/rooms/create"><Plus size={15} /> Buat Room</Link>
+					<button className="party-create-link" type="button" onClick={goToCreatePartyRoom}><Plus size={15} /> {myPartyRoom ? "Room Saya" : "Buat Room"}</button>
 				</div>
 				<p className="party-room-intro">Ngobrol bareng dengan hingga 10 kursi mikrofon.</p>
+				{myPartyRoomLoading ? <div className="transaction-state">Memeriksa Room Saya...</div> : myPartyRoom && (
+					<article className="party-room-card explore-my-room">
+						<div className="party-room-card-info">
+							<strong>Room Saya · {myPartyRoom.name}</strong>
+							<small>{myPartyRoom.visibility === "locked" ? "🔒 Locked" : "Publik"} · {myPartyRoom.category} · {myPartyRoom.listenerCount} pendengar</small>
+						</div>
+						<div className="party-room-card-actions">
+							<Link href={`/rooms/${encodeURIComponent(myPartyRoom.id)}`}>Buka</Link>
+							<button type="button" disabled={closingMyRoom} onClick={() => void closeMyRoom()}>{closingMyRoom ? "Menutup..." : "Tutup"}</button>
+						</div>
+						{myPartyRoom.visibility === "locked" && <PartyRoomInviteControl roomId={myPartyRoom.id} />}
+					</article>
+				)}
+				<div className="party-random-toolbar">
+					<button className="room-leave-button" type="button" onClick={() => setRandomOpen((open) => !open)}>Room Acak</button>
+				</div>
+				{randomOpen && <section className="party-random-filters" aria-label="Filter Room Acak">
+					<p>Pilih room publik dengan rentang umur host dan jumlah speaker. Password room tidak masuk pencarian otomatis.</p>
+					<label>Kategori
+						<select value={randomCategory} onChange={(event) => setRandomCategory(event.target.value as PartyRoomCategory | "")}>
+							<option value="">Semua kategori</option><option value="musik">Musik</option><option value="game">Game</option><option value="ngobrol">Ngobrol</option><option value="edukasi">Edukasi</option><option value="lainnya">Lainnya</option>
+						</select>
+					</label>
+					<div className="party-random-number-row">
+						<label>Umur host min<input type="number" min="13" max="100" value={randomMinAge} onChange={(event) => setRandomMinAge(event.target.value)} /></label>
+						<label>Umur host maks<input type="number" min="13" max="100" value={randomMaxAge} onChange={(event) => setRandomMaxAge(event.target.value)} /></label>
+					</div>
+					<div className="party-random-number-row">
+						<label>Speaker min<input type="number" min="1" max="10" value={randomMinSpeakers} onChange={(event) => setRandomMinSpeakers(event.target.value)} /></label>
+						<label>Speaker maks<input type="number" min="1" max="10" value={randomMaxSpeakers} onChange={(event) => setRandomMaxSpeakers(event.target.value)} /></label>
+					</div>
+					<button type="button" disabled={randomLoading} onClick={() => void startRandomPartyRoom()}>{randomLoading ? "Mencari..." : "Cari & masuk Room Acak"}</button>
+				</section>}
 				<div className="party-room-list">
 					{partyRoomsLoading && partyRooms.length === 0 ? <div className="transaction-state">Memuat party room...</div>
 						: partyRooms.length === 0 ? <div className="empty-state"><strong>Belum ada party room</strong><small>Buat room publik pertama untuk mulai ngobrol.</small></div>
@@ -144,7 +262,7 @@ export default function ExplorePage() {
 			</section>
 			<label className="search-box"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari room atau topik" /></label>
 			<div className="filter-row"><button className={category === undefined ? "filter-active" : ""} onClick={() => { setCategory(undefined); void refreshRooms(undefined); }}>Semua</button>{categories.map((item) => <button key={item} className={category === item ? "filter-active" : ""} onClick={() => { setCategory(item); void refreshRooms(item); }}>{item}</button>)}</div>
-			<button className="create-room-card" onClick={() => router.push("/rooms/create")}>
+			<button className="create-room-card" onClick={goToCreatePartyRoom}>
 				<span className="create-icon">
 					<Plus size={21} />
 				</span>

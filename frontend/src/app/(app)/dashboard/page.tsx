@@ -8,7 +8,8 @@ import { QuickAction, SectionHeading } from "@/components/ui/ChavodaUI";
 import { formatNumber, formatPi } from "@/components/ui/format";
 import { CalendarDays, Gift, Headphones, Mic2, Trophy, Wallet } from "lucide-react";
 import Link from "next/link";
-import { getChatThreads, getMyLeaderboardRank, joinRoom, listRooms, type ChatThread, type LeaderboardEntry, type VoiceRoom } from "@/lib/api";
+import PartyRoomInviteControl from "@/components/party-rooms/PartyRoomInviteControl";
+import { closePartyRoom, getChatThreads, getMyLeaderboardRank, getMyPartyRoom, joinRoom, listRooms, type ChatThread, type LeaderboardEntry, type PartyRoom, type VoiceRoom } from "@/lib/api";
 
 export default function DashboardPage() {
   const { user } = useAuth();
@@ -19,6 +20,9 @@ export default function DashboardPage() {
   const [weeklyRank, setWeeklyRank] = useState<LeaderboardEntry | null>(null);
   const [popularRooms, setPopularRooms] = useState<VoiceRoom[]>([]);
   const [chatThreads, setChatThreads] = useState<ChatThread[]>([]);
+  const [myPartyRoom, setMyPartyRoom] = useState<PartyRoom | null>(null);
+  const [myPartyRoomLoading, setMyPartyRoomLoading] = useState(true);
+  const [closingMyRoom, setClosingMyRoom] = useState(false);
 
   useEffect(() => {
     void getMyLeaderboardRank("weekly")
@@ -34,6 +38,29 @@ export default function DashboardPage() {
       .then((page) => setChatThreads(page.threads.slice(0, 5)))
       .catch(() => setChatThreads([]));
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    void getMyPartyRoom()
+      .then(({ room }) => { if (active) setMyPartyRoom(room); })
+      .catch((error: unknown) => { if (active) notify(error instanceof Error ? error.message : "Room Saya belum dapat dimuat"); })
+      .finally(() => { if (active) setMyPartyRoomLoading(false); });
+    return () => { active = false; };
+  }, [notify, user?.uid]);
+
+  async function closeMyPartyRoom() {
+    if (!myPartyRoom) return;
+    setClosingMyRoom(true);
+    try {
+      await closePartyRoom(myPartyRoom.id);
+      setMyPartyRoom(null);
+      notify("Party Room ditutup");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Party Room belum dapat ditutup");
+    } finally {
+      setClosingMyRoom(false);
+    }
+  }
 
   async function joinPopularRoom(room: VoiceRoom) {
     try {
@@ -77,6 +104,21 @@ export default function DashboardPage() {
         <QuickAction icon={Trophy} label="Ranking" tint="gold" href="/leaderboard" />
         <QuickAction icon={CalendarDays} label="Event" tint="lavender" href="/events" />
       </div>
+
+      <SectionHeading title="Room Saya" href="/explore" action="Explore" />
+      {myPartyRoomLoading ? <div className="transaction-state">Memuat Room Saya...</div> : myPartyRoom ? (
+        <article className="party-room-card dashboard-my-room">
+          <div className="party-room-card-info">
+            <strong>{myPartyRoom.name}</strong>
+            <small>{myPartyRoom.category} · {myPartyRoom.listenerCount} pendengar · {myPartyRoom.visibility === "locked" ? "Locked" : "Publik"}</small>
+          </div>
+          <div className="party-room-card-actions">
+            <Link href={`/rooms/${encodeURIComponent(myPartyRoom.id)}`}>Buka</Link>
+            <button type="button" disabled={closingMyRoom} onClick={() => void closeMyPartyRoom()}>{closingMyRoom ? "Menutup..." : "Tutup"}</button>
+          </div>
+          {myPartyRoom.visibility === "locked" && <PartyRoomInviteControl roomId={myPartyRoom.id} />}
+        </article>
+      ) : <div className="empty-state"><strong>Belum ada room aktif</strong><small>Buat Party Room untuk mulai mengundang teman.</small></div>}
 
       <SectionHeading title="Room populer" href="/explore" />
       <div className="room-list">

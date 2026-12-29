@@ -14,6 +14,61 @@ service cloud.firestore {
       return signedIn() && request.auth.uid == uid;
     }
 
+    function roomIsPublic(room) {
+      return room.get(
+        'visibility',
+        room.get('type', 'public') == 'private' ? 'locked' : 'public'
+      ) == 'public';
+    }
+
+    function roomMemberPath(roomId, uid) {
+      return /databases/$(database)/documents/rooms/$(roomId)/members/$(uid);
+    }
+
+    function roomInvitePath(roomId, uid) {
+      return /databases/$(database)/documents/rooms/$(roomId)/invites/$(uid);
+    }
+
+    function canReadPartyRoom(roomId) {
+      let roomPath = /databases/$(database)/documents/rooms/$(roomId);
+      let uid = signedIn() ? request.auth.uid : '';
+      let memberPath = roomMemberPath(roomId, uid);
+      let invitePath = roomInvitePath(roomId, uid);
+      let room = get(roomPath).data;
+      return signedIn()
+        && exists(roomPath)
+        && (
+          roomIsPublic(room)
+          || room.get('hostId', '') == request.auth.uid
+          || exists(memberPath)
+          || (
+            exists(invitePath)
+            && get(invitePath).data.get('status', '') in ['pending', 'accepted']
+            && get(invitePath).data.get('expiresAt', request.time) > request.time
+          )
+        );
+    }
+
+    function canModeratePartyRoom(roomId) {
+      let roomPath = /databases/$(database)/documents/rooms/$(roomId);
+      let uid = signedIn() ? request.auth.uid : '';
+      let memberPath = roomMemberPath(roomId, uid);
+      return signedIn()
+        && exists(roomPath)
+        && (
+          get(roomPath).data.get('hostId', '') == request.auth.uid
+          || (
+            exists(memberPath)
+            && get(memberPath).data.get('role', '') in ['host', 'moderator']
+          )
+        );
+    }
+
+    function isPartyRoomMember(roomId) {
+      return signedIn()
+        && exists(roomMemberPath(roomId, request.auth.uid));
+    }
+
     match /users/{uid} {
       allow read: if owns(uid);
       allow write: if false;
@@ -72,6 +127,47 @@ service cloud.firestore {
     match /voice_rooms/{roomId} {
       allow read: if signedIn();
       allow write: if false;
+    }
+
+    match /rooms/{roomId} {
+      allow read: if signedIn()
+                  && (roomIsPublic(resource.data)
+                      || resource.data.get('hostId', '') == request.auth.uid
+                      || exists(roomMemberPath(roomId, request.auth.uid))
+                      || (exists(roomInvitePath(roomId, request.auth.uid))
+                          && get(roomInvitePath(roomId, request.auth.uid)).data.get('status', '') in ['pending', 'accepted']
+                          && get(roomInvitePath(roomId, request.auth.uid)).data.get('expiresAt', request.time) > request.time));
+      allow write: if false;
+
+      match /seats/{seatNumber} {
+        allow read: if canReadPartyRoom(roomId);
+        allow write: if false;
+      }
+
+      match /members/{uid} {
+        allow read: if canReadPartyRoom(roomId);
+        allow write: if false;
+      }
+
+      match /messages/{messageId} {
+        allow read: if isPartyRoomMember(roomId);
+        allow write: if false;
+      }
+
+      match /invites/{uid} {
+        allow read: if signedIn() && (owns(uid) || canModeratePartyRoom(roomId));
+        allow write: if false;
+      }
+
+      match /micRequests/{uid} {
+        allow read: if canModeratePartyRoom(roomId);
+        allow write: if false;
+      }
+
+      match /bans/{uid} {
+        allow read: if canModeratePartyRoom(roomId);
+        allow write: if false;
+      }
     }
 
     match /match_queue/{uid} {

@@ -19,16 +19,36 @@ vi.mock("../../backend/src/lib/firebaseAdmin.js", () => {
       ref: { path }
     };
   };
-  const query = (collectionPath: string, filters: Array<[string, unknown]> = [], order?: [string, "asc" | "desc"], limit = Infinity, cursor?: string) => ({
+  const query = (
+    collectionPath: string,
+    filters: Array<[string, string, unknown]> = [],
+    order?: [string, "asc" | "desc"],
+    limit = Infinity,
+    cursor?: string,
+    collectionGroup = false
+  ) => ({
     path: collectionPath,
-    where: (field: string, _operator: string, value: unknown) => query(collectionPath, [...filters, [field, value]], order, limit, cursor),
-    orderBy: (field: string, direction: "asc" | "desc" = "asc") => query(collectionPath, filters, [field, direction], limit, cursor),
-    limit: (value: number) => query(collectionPath, filters, order, value, cursor),
-    startAfter: (document: { id?: string }) => query(collectionPath, filters, order, limit, document.id),
+    where: (field: string, operator: string, value: unknown) => query(collectionPath, [...filters, [field, operator, value]], order, limit, cursor, collectionGroup),
+    orderBy: (field: string, direction: "asc" | "desc" = "asc") => query(collectionPath, filters, [field, direction], limit, cursor, collectionGroup),
+    limit: (value: number) => query(collectionPath, filters, order, value, cursor, collectionGroup),
+    startAfter: (document: { id?: string }) => query(collectionPath, filters, order, limit, document.id, collectionGroup),
     get: async () => {
       let entries = [...state.documents.entries()]
-        .filter(([path]) => path.startsWith(`${collectionPath}/`) && !path.slice(collectionPath.length + 1).includes("/"))
-        .filter(([, data]) => filters.every(([field, value]) => data[field] === value));
+        .filter(([path]) => collectionGroup
+          ? path.split("/").at(-2) === collectionPath
+          : path.startsWith(`${collectionPath}/`) && !path.slice(collectionPath.length + 1).includes("/"))
+        .filter(([, data]) => filters.every(([field, operator, value]) => {
+          const current = data[field];
+          const currentValue = current instanceof Date ? current.getTime() : current;
+          const expectedValue = value instanceof Date ? value.getTime() : value;
+          if (operator === "==") return currentValue === expectedValue;
+          if (operator === ">") return typeof currentValue === "number" && typeof expectedValue === "number" && currentValue > expectedValue;
+          if (operator === ">=") return typeof currentValue === "number" && typeof expectedValue === "number" && currentValue >= expectedValue;
+          if (operator === "<") return typeof currentValue === "number" && typeof expectedValue === "number" && currentValue < expectedValue;
+          if (operator === "<=") return typeof currentValue === "number" && typeof expectedValue === "number" && currentValue <= expectedValue;
+          if (operator === "!=") return currentValue !== expectedValue;
+          return true;
+        }));
       if (order) {
         const [field, direction] = order;
         entries.sort((left, right) => {
@@ -72,6 +92,7 @@ vi.mock("../../backend/src/lib/firebaseAdmin.js", () => {
   });
   const db = {
     collection,
+    collectionGroup: (name: string) => query(name, [], undefined, Infinity, undefined, true),
     runTransaction: async (callback: (transaction: {
       get: (ref: { path: string }) => Promise<ReturnType<typeof snapshot>>;
       set: (ref: { path: string }, data: Record<string, unknown>) => void;
@@ -575,24 +596,146 @@ describe("party rooms", () => {
     const persistedRoom = state.documents.get(`rooms/${created.body.roomId}`);
     expect(persistedRoom?.passwordHash).toEqual(expect.any(String));
     expect(JSON.stringify(persistedRoom)).not.toContain("safe-room-pass");
-    expect((await request(app).get(`/api/party-rooms/${created.body.roomId}`).set(asUser("stranger"))).status).toBe(403);
+    const publicDetail = await request(app).get(`/api/party-rooms/${created.body.roomId}`).set(asUser("stranger"));
+    expect(publicDetail.status).toBe(200);
+    expect(publicDetail.body.room.passwordHash).toBeUndefined();
     expect((await join(created.body.roomId, "listener")).status).toBe(403);
     expect((await join(created.body.roomId, "listener", { password: "wrong-password" })).status).toBe(403);
     expect((await join(created.body.roomId, "listener", { password: "safe-room-pass" })).status).toBe(200);
   });
 
   it("lists only live public rooms", async () => {
-    const publicRoom = await createRoom();
-    await createRoom("host", { type: "private" });
-    const response = await request(app).get("/api/party-rooms").set(asUser("host"));
+    const publicRoom = await createRoom("owner-public");
+    await createRoom("owner-locked", { type: "private" });
+    const response = await request(app).get("/api/party-rooms").set(asUser("visitor"));
     expect(response.status).toBe(200);
     expect(response.body.rooms.map((room: { id: string }) => room.id)).toEqual([publicRoom.body.roomId]);
+  });
+
+  it("defaults rooms without visibility to public, excludes the caller's room, and exposes Room Saya", async () => {
+    const ownRoom = await createRoom("host");
+    state.documents.set("rooms/legacy-public", {
+      id: "legacy-public",
+      name: "Legacy room",
+      type: "public",
+      hostId: "legacy-host",
+      isLive: true,
+      createdAt: "2025-01-01"
+    });
+    state.documents.set("rooms/legacy-private", {
+      id: "legacy-private",
+      name: "Legacy private",
+      type: "private",
+      hostId: "legacy-host-2",
+      isLive: true,
+      createdAt: "2025-01-02"
+    });
+    const mine = await request(app).get("/api/party-rooms/mine").set(asUser("host"));
+    expect(mine.status).toBe(200);
+    expect(mine.body.room.id).toBe(ownRoom.body.roomId);
+    const ownListing = await request(app).get("/api/party-rooms").set(asUser("host"));
+    expect(ownListing.body.rooms.map((room: { id: string }) => room.id)).toEqual(["legacy-public"]);
+    const legacyDetail = await request(app).get("/api/party-rooms/legacy-public").set(asUser("visitor"));
+    expect(legacyDetail.status).toBe(200);
+    expect(legacyDetail.body.room.visibility).toBe("public");
   });
 
   it("rejects private joins without an invitation", async () => {
     const created = await createRoom("host", { type: "private" });
     expect((await join(created.body.roomId, "listener")).status).toBe(403);
-    expect((await request(app).get(`/api/party-rooms/${created.body.roomId}`).set(asUser("listener"))).status).toBe(403);
+    const detail = await request(app).get(`/api/party-rooms/${created.body.roomId}`).set(asUser("listener"));
+    expect(detail.status).toBe(403);
+    expect(detail.body.code).toBe("ROOM_LOCKED_NO_INVITE");
+    expect([...state.documents.values()].some((document) => document.action === "locked_join_denied")).toBe(true);
+  });
+
+  it("resolves and expires invites, notifies invitees, and supports accept/join and revoke", async () => {
+    const created = await createRoom("host", { visibility: "locked" });
+    state.documents.set("users/guest", { username: "guest-name", displayName: "Guest" });
+    state.documents.set("users/second-guest", { username: "second_guest" });
+    const invited = await request(app)
+      .post(`/api/party-rooms/${created.body.roomId}/invites`)
+      .set(asUser("host"))
+      .send({ targetUsername: "guest-name" });
+    expect(invited.status).toBe(201);
+    expect(invited.body.status).toBe("pending");
+    expect(state.documents.get(`rooms/${created.body.roomId}/invites/guest`)?.expiresAt).toBeInstanceOf(Date);
+    const notification = [...state.documents.entries()].find(([path]) => path.startsWith("notifications/guest/items/"))?.[1];
+    expect(notification?.type).toBe("room_invite");
+    expect(notification?.data).toMatchObject({ roomId: created.body.roomId, roomName: "QA Party" });
+
+    const inviteList = await request(app).get("/api/party-rooms/invites/me").set(asUser("guest"));
+    expect(inviteList.status).toBe(200);
+    expect(inviteList.body.invites).toHaveLength(1);
+    const invitedDetail = await request(app).get(`/api/party-rooms/${created.body.roomId}`).set(asUser("guest"));
+    expect(invitedDetail.status).toBe(200);
+    expect(invitedDetail.body.inviteStatus).toBe("pending");
+
+    const accepted = await request(app)
+      .post(`/api/party-rooms/${created.body.roomId}/invites/accept`)
+      .set(asUser("guest"))
+      .send();
+    expect(accepted.status).toBe(200);
+    expect((await join(created.body.roomId, "guest")).status).toBe(200);
+
+    await request(app)
+      .post(`/api/party-rooms/${created.body.roomId}/invites`)
+      .set(asUser("host"))
+      .send({ targetChavodaId: "second_guest" });
+    const revoked = await request(app)
+      .post(`/api/party-rooms/${created.body.roomId}/invites/second-guest/revoke`)
+      .set(asUser("host"))
+      .send();
+    expect(revoked.status).toBe(200);
+    expect(state.documents.get(`rooms/${created.body.roomId}/invites/second-guest`)?.status).toBe("revoked");
+    expect([...state.documents.values()].some((document) => document.type === "room_invite_revoked")).toBe(true);
+
+    const expiredInvite = state.documents.get(`rooms/${created.body.roomId}/invites/second-guest`);
+    expect(expiredInvite?.status).toBe("revoked");
+    const auditActions = [...state.documents.values()].map((document) => document.action);
+    expect(auditActions).toEqual(expect.arrayContaining(["invite", "accept_invite", "revoke_invite"]));
+  });
+
+  it("returns no locked-room access when an invitation has expired", async () => {
+    const created = await createRoom("host", { visibility: "locked" });
+    state.documents.set("users/guest", { username: "guest-name" });
+    state.documents.set(`rooms/${created.body.roomId}/invites/guest`, {
+      uid: "guest",
+      invitedBy: "host",
+      status: "pending",
+      expiresAt: new Date(Date.now() - 1000)
+    });
+    expect((await request(app).get(`/api/party-rooms/${created.body.roomId}`).set(asUser("guest"))).status).toBe(403);
+    const accept = await request(app)
+      .post(`/api/party-rooms/${created.body.roomId}/invites/accept`)
+      .set(asUser("guest"))
+      .send();
+    expect(accept.status).toBe(410);
+    expect(state.documents.get(`rooms/${created.body.roomId}/invites/guest`)?.status).toBe("expired");
+  });
+
+  it("selects random public rooms using category, host age, and occupied-seat filters", async () => {
+    const currentYear = new Date().getFullYear();
+    state.documents.set("users/room-host", { birthYear: currentYear - 30 });
+    state.documents.set("users/self", { birthYear: currentYear - 28 });
+    const eligibleRoom = await createRoom("room-host", { category: "game" });
+    await join(eligibleRoom.body.roomId, "speaker");
+    await requestMic(eligibleRoom.body.roomId, "speaker");
+    const approval = await approve(eligibleRoom.body.roomId, "speaker", "room-host");
+    expect(approval.status).toBe(200);
+    await createRoom("locked-host", { type: "private", category: "game" });
+    await createRoom("other-category", { category: "musik" });
+    await createRoom("self", { category: "game" });
+
+    const result = await request(app)
+      .get("/api/party-rooms/random?category=game&minAge=29&maxAge=31&minSpeakers=2&maxSpeakers=2")
+      .set(asUser("self"));
+    expect(result.status).toBe(200);
+    expect(result.body.roomId).toBe(eligibleRoom.body.roomId);
+    const noMatches = await request(app)
+      .get("/api/party-rooms/random?minAge=99")
+      .set(asUser("self"));
+    expect(noMatches.body.roomId).toBeNull();
   });
 
   it("serializes concurrent approvals so users cannot occupy the same seat", async () => {

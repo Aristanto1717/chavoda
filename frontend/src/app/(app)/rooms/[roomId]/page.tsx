@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Mic2, Users } from "lucide-react";
+import Link from "next/link";
 import { ApiError, getPartyRoom, getRoom, getRoomToken, heartbeatRoom, joinRoom, leaveRoom, type PartyRoomDetail, type VoiceRoom } from "@/lib/api";
 import { useAppServices } from "@/components/layout/AppShell";
 import VoiceRoomClient from "@/components/voice/VoiceRoomClient";
@@ -12,6 +13,7 @@ export default function RoomPage() {
   const params = useParams<{ roomId: string }>();
   const [partyDetail, setPartyDetail] = useState<PartyRoomDetail | null>(null);
   const [mode, setMode] = useState<"loading" | "party" | "voice" | "error">("loading");
+  const [lockedRoom, setLockedRoom] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -24,6 +26,7 @@ export default function RoomPage() {
       if (error instanceof ApiError && error.status === 404) {
         setMode("voice");
       } else {
+        setLockedRoom(error instanceof ApiError && error.code === "ROOM_LOCKED_NO_INVITE");
         setMode("error");
       }
     });
@@ -33,7 +36,9 @@ export default function RoomPage() {
   if (mode === "loading") return <div className="transaction-state">Memuat room...</div>;
   if (mode === "party" && partyDetail) return <PartyRoomView initialDetail={partyDetail} />;
   if (mode === "voice") return <LegacyVoiceRoomPage />;
-  return <div className="empty-state"><strong>Room tidak dapat dimuat</strong><small>Periksa akses room atau coba lagi.</small></div>;
+  return lockedRoom
+    ? <div className="empty-state"><strong>Room ini terkunci</strong><small>Hanya host, anggota, atau pengguna dengan undangan aktif yang dapat membukanya.</small><Link href="/explore">Kembali ke Explore</Link></div>
+    : <div className="empty-state"><strong>Room tidak dapat dimuat</strong><small>Periksa akses room atau coba lagi.</small></div>;
 }
 
 function LegacyVoiceRoomPage() {

@@ -4,16 +4,16 @@ Party Rooms are backend-managed rooms with ten microphone seats. The API uses Fi
 
 ## Firestore schema
 
-- `rooms/{roomId}`: `id`, `name`, `description`, `category`, `type` (`public`, `private`, `password`), optional server-only `passwordHash`, `hostId`, `hostName`, fixed `seatCount: 10`, `listenerCount`, `isLive`, `rules`, `welcomeMessage`, `announcement`, timestamps.
+- `rooms/{roomId}`: `id`, `name`, `description`, `category`, `type` (`public`, `password`; legacy `private` is normalized to locked visibility), `visibility` (`public` or `locked`), optional server-only `passwordHash`, `hostId`, `hostName`, fixed `seatCount: 10`, `listenerCount`, `isLive`, `rules`, `welcomeMessage`, `announcement`, timestamps.
 - `rooms/{roomId}/seats/{seatNumber}`: seat number 1–10, optional occupant `userId`/`userName`, `status` (`empty`, `occupied`, `locked`), `micEnabled`, and optional `joinedAt`. The host starts in occupied seat 1.
 - `rooms/{roomId}/members/{uid}`: Firebase UID, role (`host`, `moderator`, `speaker`, `listener`), logical `micEnabled` state, and join timestamp.
 - `rooms/{roomId}/messages/{messageId}`: server-created `{ id, senderId, senderName, text, createdAt }` message; text is up to 500 characters.
 - `rooms/{roomId}/micRequests/{uid}`: Firebase UID, display name, status (`pending`, `approved`, `rejected`), request timestamp.
-- `rooms/{roomId}/invites/{uid}`: target Firebase UID, inviter UID, creation timestamp.
+- `rooms/{roomId}/invites/{uid}`: target Firebase UID, inviter UID, status (`pending`, `accepted`, `declined`, `expired`, `revoked`), creation timestamp, and `expiresAt` (24 hours after issue).
 - `rooms/{roomId}/bans/{uid}`: banned Firebase UID, banning moderator UID, reason, creation timestamp.
 - `party_room_host_locks/{hostUid}`: active room ID for the host, written atomically with room creation and deleted when that room is closed.
 
-Password room hashes are generated with salted scrypt and are removed from all API room responses. A `private` room requires an invite; a `password` room requires its password. Only public, live rooms appear in the public listing.
+Password room hashes are generated with salted scrypt and are removed from all API room responses. A `password` room has public visibility and still requires its password to join. A locked room is not listed and can only be opened/joined by its host, an existing member, or a user with a valid pending/accepted invitation. For compatibility, documents without `visibility` are treated as public unless their legacy `type` is `private`, which is treated as locked. No backfill is required for reads.
 
 ## Endpoints
 
@@ -22,7 +22,10 @@ All endpoints require `Authorization: Bearer <Firebase ID token>`.
 | Method | Path | Purpose |
 |---|---|---|
 | `POST` | `/api/party-rooms` | Create a room; creates ten seats and host membership atomically. |
-| `GET` | `/api/party-rooms?cursor=<roomId>` | List public rooms, up to 20 per page. |
+| `GET` | `/api/party-rooms?cursor=<roomId>&category=<category>&excludeMine=true` | List live public rooms, up to 20 per page; excludes the caller's own room by default. |
+| `GET` | `/api/party-rooms/mine` | Return the caller's active hosted room, or `{ "room": null }`. |
+| `GET` | `/api/party-rooms/random?category=<category>&minAge=<age>&maxAge=<age>&minSpeakers=<count>&maxSpeakers=<count>` | Select a random public, non-password room matching filters; returns `{ "roomId": null }` when there is no match. |
+| `GET` | `/api/party-rooms/invites/me` | List the caller's pending, unexpired invitations. |
 | `GET` | `/api/party-rooms/:id` | Read room, seats, members, and pending mic requests. |
 | `POST` | `/api/party-rooms/:id/join` | Join as listener; password rooms accept `{ "password": "..." }`. |
 | `POST` | `/api/party-rooms/:id/leave` | Leave idempotently and clear an occupied seat if present. |
@@ -34,18 +37,24 @@ All endpoints require `Authorization: Bearer <Firebase ID token>`.
 | `POST` | `/api/party-rooms/:id/seats/:seatNumber/mute` | Host/moderator sets `{ "muted": true/false }` on an occupied seat. |
 | `POST` | `/api/party-rooms/:id/members/:uid/kick` | Host/moderator removes a member; defaults to banning, optional `{ "ban": false }`. |
 | `POST` | `/api/party-rooms/:id/moderators` | Host appoints `{ "uid": "<member Firebase UID>" }`. |
-| `POST` | `/api/party-rooms/:id/invites` | Host/moderator invites `{ "uid": "<Firebase UID>" }`. |
+| `GET` | `/api/party-rooms/:id/invites` | Host/moderator lists active pending/accepted invitations. |
+| `POST` | `/api/party-rooms/:id/invites` | Host/moderator invites with `{ "targetUid": "<Firebase UID>" }`, `{ "targetUsername": "<username>" }`, or `{ "targetChavodaId": "<ID>" }`; legacy `{ "uid": "<Firebase UID>" }` remains accepted. |
+| `POST` | `/api/party-rooms/:id/invites/accept` | Invitee accepts their own valid invitation. |
+| `POST` | `/api/party-rooms/:id/invites/decline` | Invitee declines their own valid invitation. |
+| `POST` | `/api/party-rooms/:id/invites/:uid/revoke` | Host/moderator revokes an active invitation. |
 | `POST` | `/api/party-rooms/:id/close` | Host closes the room. |
 | `GET` | `/api/party-rooms/:id/messages?cursor=<messageId>` | Read up to 50 messages; members only; cursor pages older messages. |
 | `POST` | `/api/party-rooms/:id/messages` | Send `{ "text": "..." }`; members only, rate limited. |
 
-Room creation accepts `name`, optional `description`, `category` (`musik`, `game`, `ngobrol`, `edukasi`, `lainnya`), optional `type`, password only for password rooms, `rules`, `welcomeMessage`, and `announcement`.
+Room creation accepts `name`, optional `description`, `category` (`musik`, `game`, `ngobrol`, `edukasi`, `lainnya`), `visibility` (defaults to `public`), optional `type` (`public` or `password`), password only for password rooms, `rules`, `welcomeMessage`, and `announcement`. A password room cannot have locked visibility.
 
 ## Web room UI
 
-The `/rooms/[roomId]` page uses a dark-purple layout with the room header and announcement, a responsive five-column by two-row microphone grid, a separate participant list, room chat, and bottom controls. Seat 1 is reserved for the host; seats 2–10 are for speakers. Missing seat records render as empty positions so the grid always contains exactly ten seats, and listeners never appear in microphone seats. The participant list separates host, speakers, and listeners and shows a dynamic listener count.
+The `/rooms/[roomId]` page uses a dark-purple layout with the room header and announcement, a responsive five-column by two-row microphone grid, a separate participant list, room chat, and bottom controls. Seat 1 is reserved for the host; seats 2–10 are for speakers. Missing seat records render as empty positions so the grid always contains exactly ten seats, and listeners never appear in microphone seats. Joined listeners are shown with the `Tamu` badge. Locked invitees can accept/decline from the room page or the notification center.
 
-Listeners can request a microphone; hosts/moderators can approve or reject requests, mute speakers, kick members, and lock/unlock empty seats. Room details, pending requests, and chat refresh every three seconds while the tab is visible. Chat reads and writes are restricted to room members; messages are limited to 500 characters, support cursor pagination, and sending is rate limited. Initial loading, load failure, and refresh failure are surfaced in the UI.
+Listeners can request a microphone; hosts/moderators can approve or reject requests, mute speakers, kick members, and lock/unlock empty seats. Hosts/moderators can invite by Firebase UID, username, or Chavoda ID; invitees receive an in-app notification and invitations expire after 24 hours. Room details, pending requests, and chat refresh every three seconds while the tab is visible. Chat reads and writes are restricted to room members; messages are limited to 500 characters, support cursor pagination, and sending is rate limited. Initial loading, load failure, and refresh failure are surfaced in the UI.
+
+The dashboard and Explore show the active hosted room in `Room Saya`, with open/close actions and an invite form for locked rooms. Explore's public Party Room list omits the caller's own room. `Room Acak` filters by category, host age, and occupied microphone seats. A selected password room opens its password prompt rather than bypassing the password.
 
 Mic controls update only the caller's logical `micEnabled` state; moderator mute controls update another seated speaker's state. Since LiveKit is disabled/stubbed, neither action connects to audio or grants a client permission to publish audio. Raise Hand submits the existing mic request flow, Gifts links to the gift page, More contains room rules and moderation/host actions, and Leave Room uses the room membership lifecycle.
 
@@ -62,6 +71,8 @@ Mic controls update only the caller's logical `micEnabled` state; moderator mute
 - Only host/moderators can mute another occupied speaker, lock/unlock empty seats, approve/reject mic requests, kick members, or invite users. A target host cannot be muted or kicked; self-kick is invalid. Muting another user is separate from self-mic.
 - Only the host can appoint moderators or close the room. A moderator cannot appoint another moderator.
 - Closed rooms reject join and mic-request actions. Existing legacy `/api/voice/rooms` endpoints and the `voice_rooms` collection remain separate.
+- Invite lookups resolve usernames/Chavoda IDs to Firebase UIDs; membership and invitation documents always use the Firebase UID as identity. Invitation create/accept/decline/revoke and locked-room access are checked by the backend, not by UI state.
+- Firestore client writes remain denied for Party Room documents, nested data, invite notifications, and audit records. Rules allow room reads only to signed-in users for public rooms and to the host/member/valid invitee for locked rooms; chat, invites, mic requests, and bans have narrower read rules.
 
 ## Permission matrix
 
@@ -77,6 +88,16 @@ Mic controls update only the caller's logical `micEnabled` state; moderator mute
 | Leave room | Yes | Yes | Yes | Yes |
 
 `POST /me/mic` only changes the caller's seat and member `micEnabled` fields. `POST /seats/:seatNumber/mute` is a moderation action: it changes another speaker's mic state, rejects attempts to mute the host, and writes a moderation audit entry. All moderation actions return `403` for unauthorized roles; invalid targets use `400`, while missing rooms, seats, or users use `404`.
+
+## Firestore indexes and deployment
+
+The checked-in indexes include room discovery/visibility, host active-room lookup, and collection-group invite lookup. Deploy indexes only when intentionally applying the repository configuration:
+
+```powershell
+firebase deploy --only firestore:indexes
+```
+
+Rules are also updated in `firebase/firestore.rules` and may be deployed separately with `firebase deploy --only firestore:rules`. Neither command was run as part of this change.
 
 ## Mic request flow
 

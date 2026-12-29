@@ -4,12 +4,14 @@ import { getAppCheckHeaders } from "./appCheck";
 export class ApiError extends Error {
   status: number;
   roomId?: string;
+  code?: string;
 
-  constructor(message: string, status: number, roomId?: string) {
+  constructor(message: string, status: number, roomId?: string, code?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.roomId = roomId;
+    this.code = code;
   }
 }
 
@@ -125,6 +127,7 @@ export interface CreateRoomInput {
 
 export type PartyRoomCategory = "musik" | "game" | "ngobrol" | "edukasi" | "lainnya";
 export type PartyRoomType = "public" | "private" | "password";
+export type PartyRoomVisibility = "public" | "locked";
 export type PartyRoomRole = "host" | "moderator" | "speaker" | "listener";
 export type PartySeatStatus = "empty" | "occupied" | "locked";
 
@@ -134,6 +137,7 @@ export interface PartyRoom {
   description: string;
   category: PartyRoomCategory;
   type: PartyRoomType;
+  visibility: PartyRoomVisibility;
   hostId: string;
   hostName: string;
   seatCount: 10;
@@ -188,6 +192,14 @@ export interface PartyRoomDetail {
   seats: PartyRoomSeat[];
   members: PartyRoomMember[];
   micRequests: PartyMicRequest[];
+  inviteStatus?: "pending" | "accepted";
+}
+
+export interface PartyRoomInvite {
+  uid: string;
+  status: "pending" | "accepted" | "declined" | "expired" | "revoked";
+  createdAt?: unknown;
+  expiresAt?: unknown;
 }
 
 export interface PartyRoomsPage {
@@ -200,6 +212,7 @@ export interface CreatePartyRoomInput {
   description?: string;
   category: PartyRoomCategory;
   type?: PartyRoomType;
+  visibility?: PartyRoomVisibility;
   password?: string;
   rules?: string;
   welcomeMessage?: string;
@@ -263,6 +276,7 @@ export interface NotificationItem {
   userId: string;
   title: string;
   body: string;
+  type?: string;
   data: Record<string, unknown> | null;
   read: boolean;
   createdAt?: unknown;
@@ -496,7 +510,10 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
     const roomId = body && typeof body === "object" && "roomId" in body && typeof body.roomId === "string"
       ? body.roomId
       : undefined;
-    throw new ApiError(errorMessage, response.status, roomId);
+    const code = body && typeof body === "object" && "code" in body && typeof body.code === "string"
+      ? body.code
+      : undefined;
+    throw new ApiError(errorMessage, response.status, roomId, code);
   }
 
   return body as T;
@@ -691,13 +708,64 @@ export async function getRoomToken(id: string): Promise<RoomTokenResponse> {
   return apiFetch<RoomTokenResponse>(`/api/voice/rooms/${encodeURIComponent(id)}/token`, { method: "GET" });
 }
 
-export async function listPartyRooms(cursor?: string): Promise<PartyRoomsPage> {
-  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+export interface ListPartyRoomsInput {
+  cursor?: string;
+  category?: PartyRoomCategory;
+  excludeMine?: boolean;
+}
+
+export async function listPartyRooms(input?: string | ListPartyRoomsInput): Promise<PartyRoomsPage> {
+  const options = typeof input === "string" ? { cursor: input } : input ?? {};
+  const params = new URLSearchParams();
+  if (options.cursor) params.set("cursor", options.cursor);
+  if (options.category) params.set("category", options.category);
+  params.set("excludeMine", String(options.excludeMine !== false));
+  const queryString = params.toString();
+  const query = queryString ? `?${queryString}` : "";
   const result = await apiFetch<PartyRoomsPage>(`/api/party-rooms${query}`, { method: "GET" });
   return {
     rooms: Array.isArray(result.rooms) ? result.rooms : [],
     nextCursor: typeof result.nextCursor === "string" ? result.nextCursor : null
   };
+}
+
+export async function getMyPartyRoom(): Promise<{ room: PartyRoom | null }> {
+  return apiFetch("/api/party-rooms/mine", { method: "GET" });
+}
+
+export interface RandomPartyRoomFilters {
+  category?: PartyRoomCategory;
+  minAge?: number;
+  maxAge?: number;
+  minSpeakers?: number;
+  maxSpeakers?: number;
+}
+
+export async function findRandomPartyRoom(filters: RandomPartyRoomFilters = {}): Promise<{ roomId: string | null }> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(filters)) {
+    if (value !== undefined) params.set(key, String(value));
+  }
+  const queryString = params.toString();
+  const suffix = queryString ? `?${queryString}` : "";
+  return apiFetch(`/api/party-rooms/random${suffix}`, { method: "GET" });
+}
+
+export async function getMyPartyRoomInvites(): Promise<Array<{
+  roomId: string;
+  roomName: string;
+  hostId: string;
+  hostName: string;
+  expiresAt: unknown;
+}>> {
+  const response = await apiFetch<{ invites?: Array<{
+    roomId: string;
+    roomName: string;
+    hostId: string;
+    hostName: string;
+    expiresAt: unknown;
+  }> }>("/api/party-rooms/invites/me", { method: "GET" });
+  return Array.isArray(response.invites) ? response.invites : [];
 }
 
 export async function createPartyRoom(input: CreatePartyRoomInput): Promise<PartyRoom> {
@@ -792,11 +860,28 @@ export async function appointPartyRoomModerator(id: string, uid: string): Promis
   });
 }
 
-export async function inviteToPartyRoom(id: string, uid: string): Promise<{ ok: true; uid: string }> {
+export async function inviteToPartyRoom(id: string, target: string): Promise<{ ok: true; uid: string; status: "pending"; expiresAt: unknown }> {
   return apiFetch(`/api/party-rooms/${encodeURIComponent(id)}/invites`, {
     method: "POST",
-    body: JSON.stringify({ uid })
+    body: JSON.stringify({ targetChavodaId: target })
   });
+}
+
+export async function getPartyRoomInvites(id: string): Promise<PartyRoomInvite[]> {
+  const response = await apiFetch<{ invites?: PartyRoomInvite[] }>(`/api/party-rooms/${encodeURIComponent(id)}/invites`, { method: "GET" });
+  return Array.isArray(response.invites) ? response.invites : [];
+}
+
+export async function acceptPartyRoomInvite(id: string): Promise<{ ok: true; roomId: string; status: "accepted" }> {
+  return apiFetch(`/api/party-rooms/${encodeURIComponent(id)}/invites/accept`, { method: "POST", body: "{}" });
+}
+
+export async function declinePartyRoomInvite(id: string): Promise<{ ok: true; roomId: string; status: "declined" }> {
+  return apiFetch(`/api/party-rooms/${encodeURIComponent(id)}/invites/decline`, { method: "POST", body: "{}" });
+}
+
+export async function revokePartyRoomInvite(id: string, uid: string): Promise<{ ok: true; uid: string; status: "revoked" }> {
+  return apiFetch(`/api/party-rooms/${encodeURIComponent(id)}/invites/${encodeURIComponent(uid)}/revoke`, { method: "POST", body: "{}" });
 }
 
 export async function closePartyRoom(id: string): Promise<{ ok: true; id: string; isLive: false }> {

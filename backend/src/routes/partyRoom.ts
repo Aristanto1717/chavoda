@@ -7,6 +7,8 @@ import type { RequestContext } from "../middleware/requestContext.js";
 import {
   closeRoom,
   createRoom,
+  findRandomRoom,
+  getMyRoom,
   getRoom,
   joinRoom,
   leaveRoom,
@@ -24,7 +26,7 @@ const roomMessageLimit = createRateLimiter(30, 60_000, (req) => {
 });
 
 class RouteError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly code?: string) {
     super(message);
   }
 }
@@ -70,6 +72,7 @@ function readError(error: unknown, fallback: string, res: Response): void {
   if (error instanceof RouteError || error instanceof PartyRoomServiceError) {
     res.status(error.status).json({
       error: error.message,
+      ...("code" in error && error.code ? { code: error.code } : {}),
       ...(error instanceof PartyRoomServiceError && error.roomId ? { roomId: error.roomId } : {})
     });
     return;
@@ -88,7 +91,17 @@ function assertModerator(role: unknown): asserts role is "host" | "moderator" {
   }
 }
 
-type ModerationAction = "mute_other" | "kick" | "lock" | "approve" | "reject" | "appoint_moderator";
+type ModerationAction =
+  | "mute_other"
+  | "kick"
+  | "lock"
+  | "approve"
+  | "reject"
+  | "appoint_moderator"
+  | "invite"
+  | "accept_invite"
+  | "decline_invite"
+  | "revoke_invite";
 
 function addModerationAudit(
   transaction: FirebaseFirestore.Transaction,
@@ -118,6 +131,45 @@ function parseSeatNumber(raw: string): number {
   return parsed.data;
 }
 
+function validInvite(data: FirebaseFirestore.DocumentData | undefined): boolean {
+  if (!data || (data.status !== "pending" && data.status !== "accepted")) return false;
+  const expiresAt = data.expiresAt instanceof Date
+    ? data.expiresAt
+    : typeof data.expiresAt?.toDate === "function"
+      ? data.expiresAt.toDate()
+      : null;
+  return expiresAt instanceof Date && expiresAt.getTime() > Date.now();
+}
+
+async function resolveInviteTarget(input: {
+  uid?: string;
+  targetUid?: string;
+  targetUsername?: string;
+  targetChavodaId?: string;
+}): Promise<string> {
+  const directUid = input.targetUid ?? input.uid;
+  if (directUid) {
+    const snapshot = await db.collection("users").doc(directUid).get();
+    if (!snapshot.exists) throw new RouteError("User not found.", 404);
+    return directUid;
+  }
+  const lookup = input.targetChavodaId ?? input.targetUsername;
+  if (!lookup) throw new RouteError("Provide a Chavoda ID or username.", 400);
+  const value = lookup.trim().replace(/^@/, "");
+  const matches = await Promise.all([
+    db.collection("users").where("username", "==", value).limit(2).get(),
+    db.collection("users").where("username", "==", value.toLowerCase()).limit(2).get(),
+    ...(input.targetChavodaId ? [db.collection("users").where("chavodaId", "==", value).limit(2).get()] : [])
+  ]);
+  const target = matches.flatMap((result) => result.docs)[0];
+  if (target) return target.id;
+  if (input.targetChavodaId) {
+    const byId = await db.collection("users").doc(value).get();
+    if (byId.exists) return value;
+  }
+  throw new RouteError("User not found.", 404);
+}
+
 async function userName(uid: string): Promise<string> {
   const snapshot = await db.collection("users").doc(uid).get();
   const name = snapshot.data()?.displayName;
@@ -129,6 +181,7 @@ const createRoomSchema = z.object({
   description: z.string().trim().max(300).default(""),
   category: z.enum(roomCategories),
   type: z.enum(roomTypes).default("public"),
+  visibility: z.enum(["public", "locked"]).optional(),
   password: z.string().min(1).max(128).optional(),
   rules: z.string().trim().max(1000).optional(),
   welcomeMessage: z.string().trim().max(500).optional()
@@ -138,6 +191,12 @@ const createRoomSchema = z.object({
   }
   if (value.type !== "password" && value.password !== undefined) {
     context.addIssue({ code: "custom", path: ["password"], message: "Password is only allowed for password rooms." });
+  }
+  if (value.type === "private" && value.visibility === "public") {
+    context.addIssue({ code: "custom", path: ["visibility"], message: "Private rooms must have locked visibility." });
+  }
+  if (value.type === "password" && value.visibility === "locked") {
+    context.addIssue({ code: "custom", path: ["visibility"], message: "Password rooms must have public visibility." });
   }
 });
 
@@ -174,9 +233,85 @@ router.get("/", requireAuth, async (req, res: Response) => {
   try {
     const limit = req.query.limit === undefined ? 20 : Number(req.query.limit);
     const cursor = typeof req.query.cursor === "string" ? req.query.cursor : undefined;
-    res.json(await listRooms({ limit, cursor }));
+    const category = req.query.category === undefined
+      ? undefined
+      : z.enum(roomCategories).safeParse(req.query.category);
+    if (category && !category.success) throw new RouteError("Invalid room category.", 400);
+    const excludeMine = req.query.excludeMine === undefined || req.query.excludeMine === "true";
+    if (req.query.excludeMine !== undefined && req.query.excludeMine !== "true" && req.query.excludeMine !== "false") {
+      throw new RouteError("Invalid excludeMine value.", 400);
+    }
+    res.json(await listRooms({
+      uid: uidOf(req as AuthedRequest),
+      limit,
+      cursor,
+      ...(category && category.success ? { category: category.data } : {}),
+      excludeMine
+    }));
   } catch (error) {
     readError(error, "Unable to retrieve party rooms.", res);
+  }
+});
+
+router.get("/mine", requireAuth, async (req, res: Response) => {
+  try {
+    res.json(await getMyRoom(uidOf(req as AuthedRequest)));
+  } catch (error) {
+    readError(error, "Unable to retrieve your party room.", res);
+  }
+});
+
+router.get("/invites/me", requireAuth, async (req, res: Response) => {
+  try {
+    const uid = uidOf(req as AuthedRequest);
+    const snapshot = await db.collectionGroup("invites")
+      .where("uid", "==", uid)
+      .where("status", "==", "pending")
+      .where("expiresAt", ">", new Date())
+      .orderBy("expiresAt", "asc")
+      .limit(50)
+      .get();
+    const inviteRooms = await Promise.all(snapshot.docs.map(async (document) => {
+      const parts = document.ref.path.split("/");
+      if (parts.length !== 4 || parts[0] !== "rooms" || parts[2] !== "invites") return null;
+      const roomId = parts[1];
+      const roomSnapshot = await roomRef(roomId).get();
+      if (!roomSnapshot.exists || roomSnapshot.data()?.isLive !== true || !validInvite(document.data())) return null;
+      const room = roomSnapshot.data()!;
+      return {
+        roomId,
+        roomName: typeof room.name === "string" ? room.name : "Party Room",
+        hostId: typeof room.hostId === "string" ? room.hostId : "",
+        hostName: typeof room.hostName === "string" ? room.hostName : "Host",
+        expiresAt: document.data().expiresAt
+      };
+    }));
+    res.json({ invites: inviteRooms.filter((invite) => invite !== null) });
+  } catch (error) {
+    readError(error, "Unable to retrieve room invitations.", res);
+  }
+});
+
+router.get("/random", requireAuth, async (req, res: Response) => {
+  const parsed = z.object({
+    category: z.enum(roomCategories).optional(),
+    minAge: z.coerce.number().int().min(13).max(100).optional(),
+    maxAge: z.coerce.number().int().min(13).max(100).optional(),
+    minSpeakers: z.coerce.number().int().min(1).max(SEAT_COUNT).optional(),
+    maxSpeakers: z.coerce.number().int().min(1).max(SEAT_COUNT).optional()
+  }).strict().safeParse(req.query);
+  if (!parsed.success || (
+    parsed.data.minAge !== undefined && parsed.data.maxAge !== undefined && parsed.data.minAge > parsed.data.maxAge
+  ) || (
+    parsed.data.minSpeakers !== undefined && parsed.data.maxSpeakers !== undefined && parsed.data.minSpeakers > parsed.data.maxSpeakers
+  )) {
+    res.status(400).json({ error: "Invalid random room filters." });
+    return;
+  }
+  try {
+    res.json(await findRandomRoom({ uid: uidOf(req as AuthedRequest), ...parsed.data }));
+  } catch (error) {
+    readError(error, "Unable to find a random party room.", res);
   }
 });
 
@@ -290,6 +425,7 @@ router.post("/:id/join", requireAuth, async (req, res: Response) => {
       roomId: id,
       uid,
       userName: await userName(uid),
+      requestId: (req as RequestContext).requestId,
       password: parsed.data.password
     });
     res.json(result);
@@ -404,8 +540,8 @@ router.post("/:id/mic-requests/:uid/approve", requireAuth, async (req, res: Resp
         ...seats.map((seat) => transaction.get(seat))
       ]);
       if (!roomSnapshot.exists) throw new RouteError("Party room not found.", 404);
-      assertOpenRoom(roomSnapshot.data() as FirebaseFirestore.DocumentData);
       assertModerator(actorSnapshot.data()?.role);
+      assertOpenRoom(roomSnapshot.data() as FirebaseFirestore.DocumentData);
       if (banSnapshot.exists) throw new RouteError("User is banned from this room.", 403);
       if (!targetSnapshot.exists) throw new RouteError("Room member not found.", 404);
       if (targetSnapshot.data()?.role !== "listener") throw new RouteError("Target is not a listener.", 400);
@@ -687,8 +823,38 @@ router.post("/:id/moderators", requireAuth, async (req, res: Response) => {
   }
 });
 
+router.get("/:id/invites", requireAuth, async (req, res: Response) => {
+  try {
+    const id = routeId(req, "id");
+    const actorUid = uidOf(req as AuthedRequest);
+    const [roomSnapshot, actorSnapshot] = await Promise.all([
+      roomRef(id).get(),
+      memberRef(id, actorUid).get()
+    ]);
+    if (!roomSnapshot.exists) throw new RouteError("Party room not found.", 404);
+    assertModerator(actorSnapshot.data()?.role);
+    const snapshot = await roomRef(id).collection("invites").get();
+    res.json({
+      invites: snapshot.docs
+        .filter((document) => {
+          const invite = document.data();
+          return (invite.status === "pending" || invite.status === "accepted") && validInvite(invite);
+        })
+        .map((document) => ({ uid: document.id, ...document.data() }))
+    });
+  } catch (error) {
+    readError(error, "Unable to retrieve room invitations.", res);
+  }
+});
+
 router.post("/:id/invites", requireAuth, async (req, res: Response) => {
-  const parsed = z.object({ uid: z.string().trim().min(1).max(128) }).strict().safeParse(req.body);
+  const parsed = z.object({
+    uid: z.string().trim().min(1).max(128).optional(),
+    targetUid: z.string().trim().min(1).max(128).optional(),
+    targetUsername: z.string().trim().min(1).max(80).optional(),
+    targetChavodaId: z.string().trim().min(1).max(128).optional()
+  }).strict().refine((value) => Boolean(value.uid || value.targetUid || value.targetUsername || value.targetChavodaId))
+    .safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid room invite." });
     return;
@@ -696,25 +862,162 @@ router.post("/:id/invites", requireAuth, async (req, res: Response) => {
   try {
     const id = routeId(req, "id");
     const actorUid = uidOf(req as AuthedRequest);
-    const targetUid = parsed.data.uid;
+    const [existingRoom, existingActor] = await Promise.all([
+      roomRef(id).get(),
+      memberRef(id, actorUid).get()
+    ]);
+    if (!existingRoom.exists) throw new RouteError("Party room not found.", 404);
+    assertModerator(existingActor.data()?.role);
+    const targetUid = await resolveInviteTarget(parsed.data);
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const context = req as RequestContext;
     await db.runTransaction(async (transaction) => {
-      const [roomSnapshot, actorSnapshot, targetSnapshot] = await Promise.all([
+      const [roomSnapshot, actorSnapshot, targetSnapshot, targetMemberSnapshot] = await Promise.all([
         transaction.get(roomRef(id)),
         transaction.get(memberRef(id, actorUid)),
-        transaction.get(db.collection("users").doc(targetUid))
+        transaction.get(db.collection("users").doc(targetUid)),
+        transaction.get(memberRef(id, targetUid))
       ]);
       if (!roomSnapshot.exists) throw new RouteError("Party room not found.", 404);
       assertModerator(actorSnapshot.data()?.role);
+      assertOpenRoom(roomSnapshot.data()!);
       if (!targetSnapshot.exists) throw new RouteError("User not found.", 404);
+      if (targetUid === actorUid || targetUid === roomSnapshot.data()?.hostId || targetMemberSnapshot.exists) {
+        throw new RouteError("User is already in this room or cannot be invited.", 400);
+      }
+      const notificationReference = db.collection("notifications").doc(targetUid).collection("items").doc();
       transaction.set(inviteRef(id, targetUid), {
         uid: targetUid,
         invitedBy: actorUid,
+        status: "pending",
+        createdAt: FieldValue.serverTimestamp(),
+        expiresAt
+      });
+      transaction.set(notificationReference, {
+        id: notificationReference.id,
+        userId: targetUid,
+        type: "room_invite",
+        title: `Undangan Party Room: ${roomSnapshot.data()?.name ?? "Party Room"}`,
+        body: `${roomSnapshot.data()?.hostName ?? "Host"} mengundangmu ke room.`,
+        data: {
+          roomId: id,
+          roomName: roomSnapshot.data()?.name ?? "Party Room",
+          invitedBy: actorUid,
+          hostName: roomSnapshot.data()?.hostName ?? "Host"
+        },
+        read: false,
         createdAt: FieldValue.serverTimestamp()
       });
+      addModerationAudit(transaction, context, actorUid, "invite", "party_room_invite", `${id}:${targetUid}`, {
+        roomId: id,
+        targetUid,
+        expiresAt: expiresAt.toISOString()
+      });
     });
-    res.status(201).json({ ok: true, uid: targetUid });
+    res.status(201).json({ ok: true, uid: targetUid, status: "pending", expiresAt });
   } catch (error) {
     readError(error, "Unable to invite user.", res);
+  }
+});
+
+router.post("/:id/invites/accept", requireAuth, async (req, res: Response) => {
+  try {
+    const id = routeId(req, "id");
+    const uid = uidOf(req as AuthedRequest);
+    const outcome = await db.runTransaction(async (transaction) => {
+      const [roomSnapshot, inviteSnapshot] = await Promise.all([
+        transaction.get(roomRef(id)),
+        transaction.get(inviteRef(id, uid))
+      ]);
+      if (!roomSnapshot.exists) throw new RouteError("Party room not found.", 404);
+      assertOpenRoom(roomSnapshot.data()!);
+      if (!inviteSnapshot.exists) throw new RouteError("Room invitation not found.", 404);
+      const invite = inviteSnapshot.data()!;
+      if (invite.status === "accepted" && validInvite(invite)) return "accepted";
+      if (!validInvite(invite)) {
+        if (invite.status === "pending") transaction.update(inviteRef(id, uid), { status: "expired" });
+        return "expired";
+      }
+      if (invite.status !== "pending") throw new RouteError("This invitation is no longer available.", 409);
+      transaction.update(inviteRef(id, uid), { status: "accepted", acceptedAt: FieldValue.serverTimestamp() });
+      addModerationAudit(transaction, req as RequestContext, uid, "accept_invite", "party_room_invite", `${id}:${uid}`, { roomId: id });
+      return "accepted";
+    });
+    if (outcome === "expired") throw new RouteError("Room invitation has expired.", 410, "ROOM_INVITE_EXPIRED");
+    res.json({ ok: true, roomId: id, status: "accepted" });
+  } catch (error) {
+    readError(error, "Unable to accept room invitation.", res);
+  }
+});
+
+router.post("/:id/invites/decline", requireAuth, async (req, res: Response) => {
+  try {
+    const id = routeId(req, "id");
+    const uid = uidOf(req as AuthedRequest);
+    const outcome = await db.runTransaction(async (transaction) => {
+      const inviteReference = inviteRef(id, uid);
+      const [roomSnapshot, inviteSnapshot] = await Promise.all([
+        transaction.get(roomRef(id)),
+        transaction.get(inviteReference)
+      ]);
+      if (!roomSnapshot.exists) throw new RouteError("Party room not found.", 404);
+      if (!inviteSnapshot.exists) throw new RouteError("Room invitation not found.", 404);
+      const invite = inviteSnapshot.data()!;
+      if (invite.status === "declined") return "declined";
+      if (!validInvite(invite)) {
+        if (invite.status === "pending") transaction.update(inviteReference, { status: "expired" });
+        return "expired";
+      }
+      if (invite.status !== "pending") throw new RouteError("This invitation can no longer be declined.", 409);
+      transaction.update(inviteReference, { status: "declined", declinedAt: FieldValue.serverTimestamp() });
+      addModerationAudit(transaction, req as RequestContext, uid, "decline_invite", "party_room_invite", `${id}:${uid}`, { roomId: id });
+      return "declined";
+    });
+    if (outcome === "expired") throw new RouteError("Room invitation has expired.", 410, "ROOM_INVITE_EXPIRED");
+    res.json({ ok: true, roomId: id, status: "declined" });
+  } catch (error) {
+    readError(error, "Unable to decline room invitation.", res);
+  }
+});
+
+router.post("/:id/invites/:uid/revoke", requireAuth, async (req, res: Response) => {
+  try {
+    const id = routeId(req, "id");
+    const actorUid = uidOf(req as AuthedRequest);
+    const targetUid = routeId(req, "uid");
+    await db.runTransaction(async (transaction) => {
+      const reference = inviteRef(id, targetUid);
+      const [roomSnapshot, actorSnapshot, inviteSnapshot] = await Promise.all([
+        transaction.get(roomRef(id)),
+        transaction.get(memberRef(id, actorUid)),
+        transaction.get(reference)
+      ]);
+      if (!roomSnapshot.exists) throw new RouteError("Party room not found.", 404);
+      assertModerator(actorSnapshot.data()?.role);
+      if (!inviteSnapshot.exists) throw new RouteError("Room invitation not found.", 404);
+      if (inviteSnapshot.data()?.status !== "pending" && inviteSnapshot.data()?.status !== "accepted") {
+        throw new RouteError("Room invitation is no longer active.", 400);
+      }
+      transaction.update(reference, { status: "revoked", revokedAt: FieldValue.serverTimestamp(), revokedBy: actorUid });
+      const notificationReference = db.collection("notifications").doc(targetUid).collection("items").doc();
+      transaction.set(notificationReference, {
+        id: notificationReference.id,
+        userId: targetUid,
+        type: "room_invite_revoked",
+        title: "Undangan Party Room dibatalkan",
+        body: `${roomSnapshot.data()?.hostName ?? "Host"} membatalkan undangan ke ${roomSnapshot.data()?.name ?? "Party Room"}.`,
+        data: { roomId: id, roomName: roomSnapshot.data()?.name ?? "Party Room" },
+        read: false,
+        createdAt: FieldValue.serverTimestamp()
+      });
+      addModerationAudit(transaction, req as RequestContext, actorUid, "revoke_invite", "party_room_invite", `${id}:${targetUid}`, {
+        roomId: id,
+        targetUid
+      });
+    });
+    res.json({ ok: true, uid: targetUid, status: "revoked" });
+  } catch (error) {
+    readError(error, "Unable to revoke room invitation.", res);
   }
 });
 

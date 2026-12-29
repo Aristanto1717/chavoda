@@ -30,7 +30,9 @@ export default function RoomHeader({
         <span className="room-ui-room-id">ID Room: {room.id.slice(0, 8)}</span>
         <div className="room-ui-badges">
           <span className="room-ui-badge">{room.category}</span>
-          <span className="room-ui-badge room-ui-badge-public">{room.type}</span>
+          <span className={`room-ui-badge ${room.visibility === "locked" ? "room-ui-badge-locked" : "room-ui-badge-public"}`}>
+            {room.visibility === "locked" ? "LOCKED" : room.type === "password" ? "PASSWORD" : "PUBLIK"}
+          </span>
           <span className={`room-ui-badge ${room.isLive ? "room-ui-badge-live" : ""}`}>
             {room.isLive ? "LIVE" : "DITUTUP"}
           </span>
