@@ -880,6 +880,13 @@ export async function setPartyRoomSeatMuted(id: string, seatNumber: number, mute
   });
 }
 
+export async function muteAllPartyRoomSpeakers(id: string): Promise<{ ok: true; mutedCount: number }> {
+  return apiFetch(`/api/party-rooms/${encodeURIComponent(id)}/seats/mute-all`, {
+    method: "POST",
+    body: "{}"
+  });
+}
+
 export async function kickPartyRoomMember(id: string, uid: string, options: { ban?: boolean; reason?: string } = {}): Promise<{ ok: true; uid: string; banned: boolean }> {
   return apiFetch(`/api/party-rooms/${encodeURIComponent(id)}/members/${encodeURIComponent(uid)}/kick`, {
     method: "POST",

@@ -16,6 +16,8 @@ export type AuditAction =
   | "event_update"
   | "event_delete"
   | "mute_other"
+  | "mute_all"
+  | "unmute_other"
   | "kick"
   | "lock"
   | "approve"

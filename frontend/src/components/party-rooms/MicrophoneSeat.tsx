@@ -91,6 +91,7 @@ export default function MicrophoneSeat({
             <AvatarInitial name={name} className="microphone-seat-avatar-image" />
             <span className="microphone-seat-mic" aria-label={seat.micEnabled ? "Mikrofon aktif" : "Mikrofon mati"}>
               {seat.micEnabled ? <Mic size={12} /> : <MicOff size={12} />}
+              {!seat.micEnabled && <span className="microphone-seat-muted-badge">Muted</span>}
             </span>
           </>
         ) : isLocked ? <LockKeyhole size={19} /> : <Armchair size={24} />}

@@ -82,11 +82,12 @@ export default function ParticipantList({
         <span className={`room-participant-role room-participant-role-${participant.role.toLowerCase()}`}>
           {participant.actingHost ? "Host sementara" : participant.role}
         </span>
-        {canModerate && participant.role === "Speaker" && participant.seatNumber !== undefined && participant.uid !== currentUid && (
+        {canModerate && (participant.role === "Speaker" || participant.role === "Moderator") && participant.seatNumber !== undefined && participant.uid !== currentUid && (
           <button
             type="button"
             className="room-participant-kick"
             disabled={busy}
+            aria-label={`${participant.micEnabled ? "Matikan" : "Nyalakan"} speaker ${participant.name}`}
             onClick={() => onMute(participant.seatNumber!, participant.micEnabled === true)}
           >{participant.micEnabled ? "Mute" : "Unmute"}</button>
         )}

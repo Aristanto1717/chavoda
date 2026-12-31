@@ -644,6 +644,12 @@ describe("party rooms", () => {
       .send({ muted: true });
     expect(hostMute.status).toBe(200);
     expect(state.documents.get(`rooms/${created.body.id}/seats/2`)?.micEnabled).toBe(false);
+    const hostUnmute = await request(app)
+      .post(`/api/party-rooms/${created.body.id}/seats/2/mute`)
+      .set(asUser("host"))
+      .send({ muted: false });
+    expect(hostUnmute.status).toBe(200);
+    expect(state.documents.get(`rooms/${created.body.id}/seats/2`)?.micEnabled).toBe(true);
 
     const speakerMute = await request(app)
       .post(`/api/party-rooms/${created.body.id}/seats/3/mute`)
@@ -685,6 +691,27 @@ describe("party rooms", () => {
       .set(asUser("host"))
       .send({ muted: true });
     expect(hostMuteSelfThroughOtherEndpoint.status).toBe(403);
+  });
+
+  it("mutes all speakers and reports the count, while denying non-host/non-moderator mute-all", async () => {
+    const created = await createRoom();
+    for (const uid of ["speaker-a", "speaker-b", "moderator", "listener"]) await join(created.body.id, uid);
+    await takeSeat(created.body.id, "speaker-a", 2);
+    await takeSeat(created.body.id, "speaker-b", 3);
+    await request(app).post(`/api/party-rooms/${created.body.id}/moderators`).set(asUser("host")).send({ uid: "moderator" });
+    const denied = await request(app)
+      .post(`/api/party-rooms/${created.body.id}/seats/mute-all`)
+      .set(asUser("listener"))
+      .send();
+    expect(denied.status).toBe(403);
+    const muted = await request(app)
+      .post(`/api/party-rooms/${created.body.id}/seats/mute-all`)
+      .set(asUser("host"))
+      .send();
+    expect(muted.status).toBe(200);
+    expect(muted.body.mutedCount).toBe(2);
+    expect(state.documents.get(`rooms/${created.body.id}/seats/2`)?.micEnabled).toBe(false);
+    expect(state.documents.get(`rooms/${created.body.id}/seats/3`)?.micEnabled).toBe(false);
   });
 
   it("denies non-moderators lock, approve, reject, and appoint actions", async () => {

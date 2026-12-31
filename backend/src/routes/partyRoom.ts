@@ -99,6 +99,8 @@ type ModerationAction =
   | "seat_take"
   | "seat_take_denied"
   | "mute_other"
+  | "mute_all"
+  | "unmute_other"
   | "kick"
   | "lock"
   | "unlock"
@@ -904,15 +906,64 @@ router.post("/:id/seats/:seatNumber/mute", requireAuth, async (req, res: Respons
         transaction,
         req as RequestContext,
         actorUid,
-        "mute_other",
+        parsed.data.muted ? "mute_other" : "unmute_other",
         "party_room_member",
         seat.userId,
         { roomId: id, seatNumber, muted: parsed.data.muted }
       );
     });
+
     res.json({ ok: true, seatNumber, micEnabled: !parsed.data.muted });
   } catch (error) {
     readError(error, "Unable to update microphone.", res);
+  }
+});
+
+router.post("/:id/seats/mute-all", requireAuth, async (req, res: Response) => {
+  try {
+    const id = routeId(req, "id");
+    const actorUid = uidOf(req as AuthedRequest);
+    const mutedCount = await db.runTransaction(async (transaction) => {
+      const [roomSnapshot, actorSnapshot, ...seatSnapshots] = await Promise.all([
+        transaction.get(roomRef(id)),
+        transaction.get(memberRef(id, actorUid)),
+        ...seatReferences(id).map((seat) => transaction.get(seat))
+      ]);
+      if (!roomSnapshot.exists) throw new RouteError("Party room not found.", 404);
+      assertModerator(actorSnapshot.data());
+      const hostId = roomSnapshot.data()?.hostId;
+      const targets = seatSnapshots
+        .map((snapshot, index) => ({ snapshot, seatNumber: index + 1 }))
+        .filter(({ snapshot, seatNumber }) =>
+          snapshot.exists
+          && snapshot.data()?.status === "occupied"
+          && typeof snapshot.data()?.userId === "string"
+          && snapshot.data()?.userId !== hostId
+          && seatNumber !== 1
+        );
+      let count = 0;
+      for (const { snapshot, seatNumber } of targets) {
+        const seat = snapshot.data() as FirebaseFirestore.DocumentData;
+        const targetSnapshot = await transaction.get(memberRef(id, seat.userId));
+        if (!targetSnapshot.exists || targetSnapshot.data()?.role !== "speaker") continue;
+        transaction.update(seatRef(id, seatNumber), { micEnabled: false });
+        transaction.update(memberRef(id, seat.userId), { micEnabled: false });
+        count += 1;
+      }
+      addModerationAudit(
+        transaction,
+        req as RequestContext,
+        actorUid,
+        "mute_all",
+        "party_room",
+        id,
+        { roomId: id, mutedCount: count }
+      );
+      return count;
+    });
+    res.json({ ok: true, mutedCount });
+  } catch (error) {
+    readError(error, "Unable to mute all speakers.", res);
   }
 });
 

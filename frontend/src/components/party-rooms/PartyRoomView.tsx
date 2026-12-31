@@ -10,7 +10,6 @@ import {
   closePartyRoom,
   declinePartyRoomInvite,
   getPartyRoom,
-  getPartyRoomInvites,
   inviteToPartyRoom,
   joinPartyRoom,
   kickPartyRoomMember,
@@ -19,14 +18,13 @@ import {
   approvePartyRoomMic,
   rejectPartyRoomMic,
   removePartyRoomModerator,
-  revokePartyRoomInvite,
+  muteAllPartyRoomSpeakers,
   setPartyRoomLocked,
   setPartyRoomSelfMic,
   setPartyRoomSeatLocked,
   setPartyRoomSeatMuted,
   takePartyRoomSeat,
   type PartyRoomDetail,
-  type PartyRoomInvite,
   type PartyRoomSeat
 } from "@/lib/api";
 import PartyRoomGiftModal, { type PartyRoomGiftRecipient } from "./PartyRoomGiftModal";
@@ -37,6 +35,7 @@ import MicrophoneSeatGrid from "./MicrophoneSeatGrid";
 import ParticipantList from "./ParticipantList";
 import RoomChat from "./RoomChat";
 import RoomControls from "./RoomControls";
+import RoomMoreMenu from "./RoomMoreMenu";
 
 export default function PartyRoomView({ initialDetail }: { initialDetail: PartyRoomDetail }) {
   const router = useRouter();
@@ -53,8 +52,6 @@ export default function PartyRoomView({ initialDetail }: { initialDetail: PartyR
   const [localDetail, setLocalDetail] = useState(initialDetail);
   const detail = roomSession?.roomId === initialDetail.room.id ? roomSession.detail : localDetail;
   const [password, setPassword] = useState("");
-  const [inviteUid, setInviteUid] = useState("");
-  const [roomInvites, setRoomInvites] = useState<PartyRoomInvite[]>([]);
   const [busy, setBusy] = useState(false);
   const [syncError, setSyncError] = useState("");
   const [moreOpen, setMoreOpen] = useState(false);
@@ -119,15 +116,6 @@ export default function PartyRoomView({ initialDetail }: { initialDetail: PartyR
   useEffect(() => {
     if (currentMember) registerRoomSession(detail);
   }, [currentMember, detail, registerRoomSession]);
-
-  useEffect(() => {
-    if (!moreOpen || !canModerate) return;
-    let active = true;
-    void getPartyRoomInvites(detail.room.id)
-      .then((invites) => { if (active) setRoomInvites(invites); })
-      .catch((error: unknown) => { if (active) notify(error instanceof Error ? error.message : "Undangan belum dapat dimuat"); });
-    return () => { active = false; };
-  }, [canModerate, detail.room.id, moreOpen, notify]);
 
   async function runAction(action: () => Promise<unknown>, successMessage?: string): Promise<boolean> {
     setBusy(true);
@@ -239,18 +227,22 @@ export default function PartyRoomView({ initialDetail }: { initialDetail: PartyR
     router.push(`/chat/${encodeURIComponent(threadId)}`);
   }
 
-  function handleAppointModerator(uid: string) {
-    void runAction(
+  async function handleAppointModerator(uid: string): Promise<boolean> {
+    const success = await runAction(
       () => appointPartyRoomModerator(detail.room.id, uid),
       "Moderator ditambahkan"
-    ).then((success) => { if (success) setSelectedProfile(null); });
+    );
+    if (success) setSelectedProfile(null);
+    return success;
   }
 
-  function handleRemoveModerator(uid: string) {
-    void runAction(
+  async function handleRemoveModerator(uid: string): Promise<boolean> {
+    const success = await runAction(
       () => removePartyRoomModerator(detail.room.id, uid),
       "Moderator dihapus"
-    ).then((success) => { if (success) setSelectedProfile(null); });
+    );
+    if (success) setSelectedProfile(null);
+    return success;
   }
 
   async function shareRoom() {
@@ -285,9 +277,9 @@ export default function PartyRoomView({ initialDetail }: { initialDetail: PartyR
     );
   }
 
-  function handleToggleRoomLock() {
+  function handleToggleRoomLock(): Promise<boolean> {
     const locked = detail.room.visibility !== "locked";
-    void runAction(
+    return runAction(
       () => setPartyRoomLocked(detail.room.id, locked),
       locked ? "Room dikunci; hanya anggota dan undangan yang dapat masuk" : "Room dibuka untuk publik"
     );
@@ -299,16 +291,17 @@ export default function PartyRoomView({ initialDetail }: { initialDetail: PartyR
     router.push("/dashboard");
   }
 
-  function handleSelfMic() {
-    if (!currentSeat || !canUseMic) return;
+  function handleSelfMic(): Promise<boolean> {
+    if (!currentSeat || !canUseMic) return Promise.resolve(false);
     const micEnabled = !currentSeat.micEnabled;
-    void runAction(
+    return runAction(
       () => setPartyRoomSelfMic(detail.room.id, micEnabled),
       micEnabled ? "Mikrofon pribadi diaktifkan" : "Mikrofon pribadi dimatikan"
     );
   }
 
   function handleKick(uid: string) {
+    if (!window.confirm("Keluarkan peserta ini dari room?")) return;
     void runAction(
       () => kickPartyRoomMember(detail.room.id, uid),
       "Peserta dikeluarkan dari room"
@@ -341,83 +334,6 @@ export default function PartyRoomView({ initialDetail }: { initialDetail: PartyR
     </div>
   );
 
-  const moreContent = (
-    <div className="room-ui-management">
-      <div className="room-ui-room-overview">
-        <strong>{detail.room.name}</strong>
-        <span>Host: {detail.room.hostName}</span>
-        <span>{detail.room.visibility === "locked" ? "Room terkunci" : "Room publik"} · {detail.members.length} peserta</span>
-        <button type="button" disabled={busy} onClick={() => void shareRoom()}>Salin link room</button>
-      </div>
-      {detail.room.rules && <details><summary>Peraturan room</summary><p>{detail.room.rules}</p></details>}
-      {canManageRoom && detail.room.isLive && (
-        <button type="button" disabled={busy} onClick={handleToggleRoomLock}>
-          {detail.room.visibility === "locked" ? "Buka room untuk publik" : "Kunci room"}
-        </button>
-      )}
-      {canModerate && (
-        <>
-          <form onSubmit={(event) => {
-            event.preventDefault();
-            if (!inviteUid.trim()) return;
-            void runAction(
-              () => inviteToPartyRoom(detail.room.id, inviteUid.trim()),
-              "Undangan room dikirim"
-            ).then((success) => { if (success) setInviteUid(""); });
-          }}>
-            <label htmlFor="party-room-invite">Undang dengan Chavoda ID atau username</label>
-            <div>
-              <input id="party-room-invite" value={inviteUid} onChange={(event) => setInviteUid(event.target.value)} />
-              <button type="submit" disabled={busy || !inviteUid.trim()}>Undang</button>
-            </div>
-          </form>
-          <div className="room-ui-management-invites">
-            <strong>Undangan aktif</strong>
-            {roomInvites.length === 0 ? <p>Belum ada undangan pending.</p> : roomInvites.map((invite) => (
-              <div key={invite.uid}>
-                <span>{invite.uid}</span>
-                <button type="button" disabled={busy} onClick={() => {
-                  void runAction(
-                    () => revokePartyRoomInvite(detail.room.id, invite.uid),
-                    "Undangan dibatalkan"
-                  ).then((success) => {
-                    if (success) setRoomInvites((current) => current.filter((entry) => entry.uid !== invite.uid));
-                  });
-                }}>Cabut</button>
-              </div>
-            ))}
-          </div>
-          {canManageRoom && (
-            <div className="room-ui-management-moderators">
-              <strong>Kelola moderator</strong>
-              {detail.members.filter((member) => member.uid !== detail.room.hostId).length === 0 ? (
-                <p>Belum ada peserta lain.</p>
-              ) : detail.members.filter((member) => member.uid !== detail.room.hostId).map((member) => (
-                <div key={member.uid}>
-                  <span>{member.userName || member.uid}</span>
-                  {member.role === "moderator" ? (
-                    canRemoveModerator ? (
-                      <button type="button" disabled={busy} onClick={() => handleRemoveModerator(member.uid)}>Hapus Moderator</button>
-                    ) : <small>Moderator</small>
-                  ) : (
-                    <button type="button" disabled={busy} onClick={() => handleAppointModerator(member.uid)}>Jadikan Moderator</button>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-          {currentRole === "host" && detail.room.isLive && (
-            <button type="button" className="room-ui-close" disabled={busy} onClick={() => {
-              if (window.confirm("Tutup room untuk semua peserta?")) void handleClose();
-            }}>
-              Tutup room untuk semua
-            </button>
-          )}
-        </>
-      )}
-    </div>
-  );
-
   return (
     <div className="room-ui-page">
       <RoomHeader
@@ -425,14 +341,16 @@ export default function PartyRoomView({ initialDetail }: { initialDetail: PartyR
         listenerCount={listenerCount}
         speakerCount={speakerCount}
         canInvite={canModerate}
-        canManageRoom={canManageRoom}
+        canManageRoom={canModerate}
         canMinimize={isMember}
         busy={busy}
         onInvite={() => setMoreOpen(true)}
         onToggleRoomLock={handleToggleRoomLock}
         onToggleMore={() => setMoreOpen((open) => !open)}
         onMinimize={handleMinimize}
-        onExit={() => void handleExit()}
+        onExit={() => {
+          if (window.confirm("Keluar dari Party Room ini?")) void handleExit();
+        }}
         onBack={() => router.push("/explore")}
         onCopyRoomId={() => void copyRoomId()}
       />
@@ -552,11 +470,32 @@ export default function PartyRoomView({ initialDetail }: { initialDetail: PartyR
             aria-labelledby="room-ui-more-title"
             onClick={(event) => event.stopPropagation()}
           >
-            <header>
-              <h2 id="room-ui-more-title">Lainnya</h2>
-              <button type="button" aria-label="Tutup menu lainnya" onClick={() => setMoreOpen(false)}>×</button>
-            </header>
-            {moreContent}
+            <RoomMoreMenu
+              room={detail.room}
+              members={detail.members}
+              listenerCount={listenerCount}
+              speakerCount={speakerCount}
+              canModerate={canModerate}
+              isHost={currentRole === "host"}
+              canRemoveModerator={canRemoveModerator}
+              hasSpeakers={muteTargets.length > 0}
+              isSpeaker={Boolean(currentSeat && (currentRole === "host" || currentRole === "moderator" || currentRole === "speaker"))}
+              selfMicEnabled={currentSeat?.micEnabled ?? false}
+              busy={busy}
+              onClose={() => setMoreOpen(false)}
+              onShare={() => void shareRoom()}
+              onInvite={(target) => runAction(() => inviteToPartyRoom(detail.room.id, target), "Undangan room dikirim")}
+              onToggleLock={handleToggleRoomLock}
+              onMuteAll={() => runAction(
+                () => muteAllPartyRoomSpeakers(detail.room.id),
+                "Semua speaker dimatikan"
+              )}
+              onSelfMic={handleSelfMic}
+              onAppointModerator={handleAppointModerator}
+              onRemoveModerator={handleRemoveModerator}
+              onCloseRoom={() => void handleClose()}
+              onLeave={() => void handleExit()}
+            />
           </section>
         </div>
       )}
@@ -618,7 +557,9 @@ export default function PartyRoomView({ initialDetail }: { initialDetail: PartyR
         onToggleMic={handleSelfMic}
         onRaiseHand={handleRequestMic}
         onOpenGifts={handleGift}
-        onLeave={() => void handleExit()}
+        onLeave={() => {
+          if (window.confirm("Keluar dari Party Room ini?")) void handleExit();
+        }}
         onReaction={() => notify("Reaksi segera hadir")}
       />
     </div>
